@@ -16,3 +16,9 @@ def test_gtfs_manual_lock_defaults_to_auto_updates(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, 'GTFS_MANUAL_LOCK_PATH', tmp_path / 'manual-lock.json')
 
     assert app_module.load_gtfs_manual_lock_state() is False
+
+
+def test_auto_download_route_prefix_uses_only_explicit_config(monkeypatch):
+    monkeypatch.setattr(app_module, 'GTFS_ALLOWED_ROUTE_PREFIXES', [])
+
+    assert app_module.get_gtfs_auto_download_route_prefix_filter() == []

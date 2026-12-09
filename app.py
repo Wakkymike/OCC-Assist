@@ -4156,6 +4156,10 @@ def save_gtfs_manual_lock_state(enabled: bool) -> bool:
     return bool(payload['enabled'])
 
 
+def get_gtfs_auto_download_route_prefix_filter() -> list[str]:
+    return list(GTFS_ALLOWED_ROUTE_PREFIXES)
+
+
 def maybe_auto_refresh_data_health_status() -> None:
     global _last_data_health_run_monotonic
     now = time.monotonic()
@@ -4282,7 +4286,7 @@ def get_data_health_status(force: bool = False) -> dict[str, object]:
                 current_hash = hashlib.sha256(GTFS_UPLOAD_PATH.read_bytes()).hexdigest()
             if latest_hash != current_hash:
                 extracted_dir = unzip_gtfs_archive(auto_bytes)
-                effective_route_prefix_filter = list(route_prefix_filter)
+                effective_route_prefix_filter = get_gtfs_auto_download_route_prefix_filter()
                 if BODS_TIMETABLE_NOC == 'BNGN' and not GTFS_AUTO_DOWNLOAD_URL:
                     detected_prefix = detect_best_pc_route_prefix(extracted_dir)
                     if detected_prefix:
