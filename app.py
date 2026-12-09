@@ -543,6 +543,7 @@ def parse_session_timestamp(value: object) -> datetime | None:
 @app.before_request
 def prepare_database() -> None:
     init_db()
+    maybe_auto_refresh_data_health_status()
 
     session_timeout = app.config.get('SESSION_INACTIVITY_SECONDS', 3600)
     if not isinstance(session_timeout, int):
@@ -4138,7 +4139,7 @@ def save_data_health_status(payload: dict[str, object]) -> None:
 
 def load_gtfs_manual_lock_state() -> bool:
     if not GTFS_MANUAL_LOCK_PATH.exists():
-        return True
+        return False
     try:
         payload = json.loads(GTFS_MANUAL_LOCK_PATH.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError):
