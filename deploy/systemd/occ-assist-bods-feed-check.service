@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for a new Bee Network BODS feed ID
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/var/www/occ-assist
+EnvironmentFile=/etc/occ-assist.env
+ExecStart=/var/www/occ-assist/.venv/bin/python /var/www/occ-assist/scripts/check_bods_feed_id.py

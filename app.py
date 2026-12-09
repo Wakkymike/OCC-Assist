@@ -92,6 +92,7 @@ BODS_TIMETABLE_LIMIT = int(os.environ.get('OCC_ASSIST_BODS_TIMETABLE_LIMIT', '10
 TRANSXCHANGE_MAX_FILES = int(os.environ.get('OCC_ASSIST_TRANSXCHANGE_MAX_FILES', '180'))
 TRANSXCHANGE_MAX_TRIPS = int(os.environ.get('OCC_ASSIST_TRANSXCHANGE_MAX_TRIPS', '4000'))
 BODS_VEHICLE_CACHE_SECONDS = int(os.environ.get('OCC_ASSIST_BODS_VEHICLE_CACHE_SECONDS', '5'))
+BODS_FEED_ID_CHECK_RANGE = int(os.environ.get('OCC_ASSIST_BODS_FEED_ID_CHECK_RANGE', '20'))
 DEPARTURE_BOARD_REFRESH_SECONDS = int(os.environ.get('OCC_ASSIST_DEPARTURE_BOARD_REFRESH_SECONDS', '30'))
 _last_data_health_run_monotonic = 0.0
 _bods_vehicle_cache_lock = threading.Lock()
@@ -842,9 +843,9 @@ def get_xml_text(node: ET.Element | None, path: str) -> str:
     return element.text.strip()
 
 
-def get_bods_feed_url() -> str | None:
+def get_bods_feed_url(feed_id: str | None = None) -> str | None:
     api_key = app.config['BODS_API_KEY']
-    feed_id = app.config['BODS_FEED_ID']
+    feed_id = feed_id or app.config['BODS_FEED_ID']
     if not api_key or not feed_id:
         return None
     query = urlencode({'api_key': api_key})
@@ -1377,13 +1378,13 @@ def calculate_domestic_compliance(segments: list[dict[str, object]]) -> dict[str
     }
 
 
-def fetch_bods_vehicles() -> tuple[list[dict[str, object]], str]:
-    feed_url = get_bods_feed_url()
+def fetch_bods_vehicles(feed_id: str | None = None, timeout: int = 20) -> tuple[list[dict[str, object]], str]:
+    feed_url = get_bods_feed_url(feed_id) if feed_id else get_bods_feed_url()
     if not feed_url:
         return [], ''
 
     try:
-        with urlopen(feed_url, timeout=20) as response:
+        with urlopen(feed_url, timeout=timeout) as response:
             payload = response.read()
     except HTTPError as error:
         raise RuntimeError(f'BODS feed returned HTTP {error.code}.') from error
@@ -1466,6 +1467,18 @@ def fetch_bods_vehicles() -> tuple[list[dict[str, object]], str]:
         )
 
     return items, response_timestamp
+
+
+def discover_bngn_feed_id(current_feed_id: int, scan_range: int | None = None) -> int:
+    range_size = max(1, int(scan_range or BODS_FEED_ID_CHECK_RANGE))
+    for candidate in range(current_feed_id + 1, current_feed_id + range_size + 1):
+        try:
+            vehicles, _ = fetch_bods_vehicles(str(candidate), timeout=5)
+        except (RuntimeError, ET.ParseError, ValueError):
+            continue
+        if any(str(vehicle.get('operator') or '').upper() == 'BNGN' for vehicle in vehicles):
+            return candidate
+    return current_feed_id
 
 
 def fetch_bods_vehicles_cached(force: bool = False) -> tuple[list[dict[str, object]], str]:

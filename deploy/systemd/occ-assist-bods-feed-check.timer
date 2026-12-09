@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Bee Network BODS feed-ID check daily at 02:30
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+Unit=occ-assist-bods-feed-check.service
+
+[Install]
+WantedBy=timers.target
