@@ -333,7 +333,6 @@ function initializeMap() {
     let stopInteractionsBound = false;
     let lastStopClickAt = 0;
     let selectedStopIdentifier = null;
-    let selectedStopOperatorCode = 'BNGN';
     let stopDetailsRefreshIntervalId = null;
     let stopCountdownIntervalId = null;
     let stopRequestId = 0;
@@ -575,16 +574,18 @@ function initializeMap() {
 
     const renderStopArrivalMarkup = (arrivals = []) => {
       if (!Array.isArray(arrivals) || !arrivals.length) {
-        return '<li class="muted">No upcoming BNGN services.</li>';
+        return '<li class="muted">No upcoming services.</li>';
       }
 
-      return arrivals.slice(0, 6).map((arrival) => {
+      return arrivals.slice(0, 30).map((arrival) => {
         const service = String(arrival?.service || arrival?.routeId || arrival?.serviceId || '—').trim() || '—';
         const destination = String(arrival?.destination || 'Unknown destination').trim() || 'Unknown destination';
         const isLive = Boolean(arrival?.isLive ?? arrival?.source === 'live');
         const fleet = String(arrival?.fleetNumber || '').trim();
         const board = String(arrival?.boardNumber || '').trim();
         const metaParts = [];
+        const operatorLabel = String(arrival?.operatorLabel || '').trim();
+        if (operatorLabel) metaParts.push(operatorLabel);
         if (fleet) metaParts.push(`Fleet ${fleet}`);
         if (board) metaParts.push(`Board ${board}`);
         if (!isLive) metaParts.push('Scheduled');
@@ -1157,7 +1158,6 @@ function initializeMap() {
         operatorLabel: stopProperties.operatorLabel || '',
       };
       selectedStopIdentifier = normalizedStop.stopId;
-      selectedStopOperatorCode = normalizedStop.operatorCode;
       setSidebarStop(normalizedStop);
       refreshSelectedStopDetails();
       if (stopDetailsRefreshIntervalId === null) {
@@ -1168,8 +1168,7 @@ function initializeMap() {
     const refreshSelectedStopDetails = () => {
       const stopId = String(selectedStopIdentifier || '').trim();
       if (!stopId || !window.OCC_ASSIST.trackingStopsUrl) return;
-      const operatorCode = selectedStopOperatorCode || 'BNGN';
-      fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operatorCode)}`, { cache: 'no-store' })
+      fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all`, { cache: 'no-store' })
         .then((response) => response.json())
         .then((payload) => {
           if (payload?.ok && payload.stop) setSidebarStop(payload.stop);

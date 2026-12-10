@@ -5073,10 +5073,95 @@ def get_departure_board_vehicles(
     return list(enriched)
 
 
+def merge_operator_stop_arrivals(
+    operator_boards: list[tuple[str, str, list[dict[str, object]]]],
+    max_results: int = 30,
+) -> list[dict[str, object]]:
+    arrivals: list[dict[str, object]] = []
+    for operator_code, operator_label, board in operator_boards:
+        for arrival in board:
+            item = dict(arrival)
+            item['operatorCode'] = operator_code
+            item['operatorLabel'] = operator_label
+            arrivals.append(item)
+    arrivals.sort(key=lambda item: (
+        int(item.get('countdownSeconds') or 0),
+        str(item.get('operatorCode') or ''),
+        str(item.get('service') or ''),
+    ))
+    return arrivals[:max_results]
+
+
 @app.get('/api/tracking/stops/<stop_id>')
 @login_required('tracking')
 def tracking_stop_details(stop_id: str):
     operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    if operator_code == 'ALL':
+        stop_payload = None
+        operator_boards: list[tuple[str, str, list[dict[str, object]]]] = []
+        warnings: list[str] = []
+        now = datetime.now(timezone.utc)
+
+        for code in TRACKING_OPERATOR_CONFIGS:
+            config = get_tracking_operator_config(code)
+            if config is None:
+                continue
+            try:
+                cache = load_operator_gtfs_cache(code)
+            except RuntimeError as error:
+                warnings.append(f"{config['label']}: {error}")
+                continue
+            if code == 'BNGN':
+                cache = ensure_gtfs_cache_stops(cache)
+            if cache is None:
+                continue
+
+            stop = next(
+                (
+                    item
+                    for item in cache.get('stops', [])
+                    if isinstance(item, dict)
+                    and str(item.get('stopId') or item.get('id') or '').strip() == stop_id
+                ),
+                None,
+            )
+            if stop is None:
+                continue
+            if stop_payload is None:
+                stop_payload = serialize_tracking_stop(stop)
+
+            live_vehicles = get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+            trip_schedules = cache.get('tripSchedules', {}) if isinstance(cache, dict) else {}
+            route_labels = {
+                str(route.get('id') or '').strip(): str(route.get('lineName') or route.get('label') or route.get('id') or '').strip()
+                for route in cache.get('routes', [])
+                if isinstance(route, dict)
+            }
+            board = build_stop_departure_board(
+                stop,
+                trip_schedules,
+                live_vehicles,
+                route_labels,
+                now,
+                max_results=30,
+                service_calendar=cache.get('serviceCalendar', {}) if isinstance(cache, dict) else {},
+            )
+            if not board:
+                board = build_live_stop_arrivals(stop, live_vehicles, trip_schedules, max_results=30)
+            operator_boards.append((code, str(config['label']), board))
+
+        if stop_payload is None:
+            return jsonify({'ok': False, 'message': 'Stop not found.'}), 404
+        stop_payload['nextArrivals'] = merge_operator_stop_arrivals(operator_boards, max_results=30)
+        return jsonify(
+            {
+                'ok': True,
+                'stop': stop_payload,
+                'refreshedAt': now.isoformat(),
+                'warnings': warnings,
+            }
+        )
+
     config = get_tracking_operator_config(operator_code)
     if config is None:
         return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404

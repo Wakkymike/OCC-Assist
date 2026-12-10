@@ -82,6 +82,19 @@ def test_naptan_merseyside_coordinates_are_loaded(monkeypatch, tmp_path):
     }
 
 
+def test_merge_operator_stop_arrivals_sorts_and_labels():
+    merged = app_module.merge_operator_stop_arrivals(
+        [
+            ('BNGN', 'Bee Network', [{'countdownSeconds': 120, 'service': '471'}]),
+            ('GNW', 'GNW Birkenhead', [{'countdownSeconds': 60, 'service': '413'}]),
+        ],
+        max_results=30,
+    )
+
+    assert [arrival['operatorCode'] for arrival in merged] == ['GNW', 'BNGN']
+    assert [arrival['operatorLabel'] for arrival in merged] == ['GNW Birkenhead', 'Bee Network']
+
+
 def test_route_shapes_are_capped_to_four_patterns(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, 'GTFS_ALLOWED_AGENCY_ID', '')
     (tmp_path / 'routes.txt').write_text(
