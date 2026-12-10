@@ -326,6 +326,9 @@ function initializeMap() {
     let selectedStopOperatorCode = 'BNGN';
     let stopDetailsRefreshIntervalId = null;
     let stopCountdownIntervalId = null;
+    let stopRequestId = 0;
+    let vehicleRequestId = 0;
+    let staticRoutesRequestId = 0;
     const emptyRouteFeatureCollection = { type: 'FeatureCollection', features: [] };
     const emptyStopFeatureCollection = { type: 'FeatureCollection', features: [] };
     let roadworksFeatureCollection = { type: 'FeatureCollection', features: [] };
@@ -955,6 +958,7 @@ function initializeMap() {
 
     const loadTrackingStops = async () => {
       if (!window.OCC_ASSIST.trackingStopsUrl) return;
+      const requestId = ++stopRequestId;
       try {
         const operatorCodes = trackingOperators.length
           ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
@@ -967,6 +971,7 @@ function initializeMap() {
             return payload.stops || [];
           }),
         );
+        if (requestId !== stopRequestId) return;
         const stops = responses.flat();
         stopFeatureCollection = {
           type: 'FeatureCollection',
@@ -988,6 +993,7 @@ function initializeMap() {
         if (stopToggle) stopToggle.disabled = false;
         applyStopOverlay(stopFeatureCollection, Boolean(stopToggle?.checked));
       } catch (error) {
+        if (requestId !== stopRequestId) return;
         stopFeatureCollection = emptyStopFeatureCollection;
         stopFeaturesLoaded = false;
         applyStopOverlay(emptyStopFeatureCollection, false);
@@ -1154,6 +1160,7 @@ function initializeMap() {
 
     const refreshVehicles = async () => {
       if (!window.OCC_ASSIST.trackingVehiclesUrl) return;
+      const requestId = ++vehicleRequestId;
       try {
         const operatorCodes = trackingOperators.length
           ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
@@ -1166,6 +1173,7 @@ function initializeMap() {
             return payload;
           }),
         );
+        if (requestId !== vehicleRequestId) return;
         const activeVehicles = payloads.flatMap((payload) => payload.vehicles || []);
         const observedAtMs = payloads.reduce((latest, payload) => {
           const observed = Date.parse(payload.sourceTimestamp || payload.refreshedAt) || 0;
@@ -1175,6 +1183,7 @@ function initializeMap() {
         const updated = formatFeedTime(payloads.map((payload) => payload.sourceTimestamp || payload.refreshedAt).filter(Boolean).sort().at(-1));
         setMessage(mapStatus, `${visibleVehicleCount} live vehicle${visibleVehicleCount === 1 ? '' : 's'} updated ${updated}.`, 'success');
       } catch (error) {
+        if (requestId !== vehicleRequestId) return;
         setMessage(mapStatus, error.message || 'Unable to load vehicle positions.', 'error');
       }
     };
@@ -1184,6 +1193,7 @@ function initializeMap() {
         setRouteStatus('Static route API is not configured.');
         return;
       }
+      const requestId = ++staticRoutesRequestId;
       try {
         const selectedRouteValue = String(routeSelect?.value || '').trim();
         const selectedDirectionValue = directionSelect?.value || 'all';
@@ -1200,6 +1210,7 @@ function initializeMap() {
             return payload;
           }),
         );
+        if (requestId !== staticRoutesRequestId) return;
         const routes = payloads.flatMap((payload) => (payload.routes || []).map((route) => ({
           ...route,
           label: `${payload.operatorLabel || payload.operatorCode || ''} ${route.label || route.lineName || route.id || ''}`.trim(),
@@ -1243,6 +1254,7 @@ function initializeMap() {
         const directionLabel = selectedDirectionValue === 'inbound' ? 'Showing inbound trips only.' : selectedDirectionValue === 'outbound' ? 'Showing outbound trips only.' : 'Showing inbound and outbound trips.';
         setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selected}. ${directionLabel}`);
       } catch (error) {
+        if (requestId !== staticRoutesRequestId) return;
         applyRouteOverlay(emptyRouteFeatureCollection, false);
         setRouteControlsEnabled(false);
         if (directionSelect) directionSelect.disabled = true;
