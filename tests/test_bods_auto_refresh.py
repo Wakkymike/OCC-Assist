@@ -59,6 +59,7 @@ def test_tracking_operator_configs_include_requested_feeds():
     assert app_module.get_tracking_operator_config('BNML')['feedId'] == '25668'
     assert app_module.get_tracking_operator_config('BNVB')['feedId'] == '25667'
     assert app_module.get_tracking_operator_config('GNW')['feedId'] == '26695'
+    assert app_module.get_tracking_operator_config('GNW')['timetableNoc'] == 'GONW'
 
 
 def test_bngn_feed_config_uses_live_environment_feed_id(monkeypatch):

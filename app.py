@@ -101,7 +101,7 @@ TRACKING_OPERATOR_CONFIGS = {
     'BNSM': {'label': 'Stagecoach', 'feedId': '25669', 'timetableNoc': 'BNSM'},
     'BNML': {'label': 'Metroline', 'feedId': '25668', 'timetableNoc': 'BNML'},
     'BNVB': {'label': 'Vision Bus', 'feedId': '25667', 'timetableNoc': 'BNVB'},
-    'GNW': {'label': 'GNW Birkenhead', 'feedId': '26695', 'timetableNoc': 'GNW'},
+    'GNW': {'label': 'GNW Birkenhead', 'feedId': '26695', 'timetableNoc': 'GONW'},
 }
 _last_data_health_run_monotonic = 0.0
 _bods_vehicle_cache_lock = threading.Lock()
