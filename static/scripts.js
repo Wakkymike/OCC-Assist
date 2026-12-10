@@ -1171,16 +1171,22 @@ function initializeMap() {
       const fastUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all&fast=1`;
       fetch(fastUrl, { cache: 'no-store' })
         .then((response) => response.json())
-        .then((payload) => {
+        .then(async (payload) => {
           if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
-          return Promise.all(
-            trackingOperators.map((operator) =>
-              fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operator.code)}`, { cache: 'no-store' })
-                .then((response) => response.json())
-                .then((payload) => ({ operator, payload }))
-                .catch(() => ({ operator, payload: null }))
-            )
-          );
+          const operatorResults = [];
+          for (const operator of trackingOperators) {
+            try {
+              const response = await fetch(
+                `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operator.code)}`,
+                { cache: 'no-store' },
+              );
+              const payload = await response.json();
+              operatorResults.push({ operator, payload });
+            } catch (error) {
+              operatorResults.push({ operator, payload: null });
+            }
+          }
+          return operatorResults;
         })
         .then((operatorResults) => {
           const validResults = operatorResults.filter((result) => result.payload?.ok && result.payload.stop);
