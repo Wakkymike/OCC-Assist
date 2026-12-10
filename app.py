@@ -876,6 +876,7 @@ def get_latest_bods_timetable_dataset_download_url() -> tuple[str | None, dict[s
         and str(row.get('status') or '').lower() == 'published'
         and str(row.get('extension') or '').lower() == 'zip'
         and isinstance(row.get('url'), str)
+        and is_bods_timetable_dataset_for_noc(row, noc)
     ]
     if not published:
         return None, None
@@ -883,6 +884,13 @@ def get_latest_bods_timetable_dataset_download_url() -> tuple[str | None, dict[s
     published.sort(key=lambda row: str(row.get('modified') or ''), reverse=True)
     selected = published[0]
     return str(selected.get('url') or ''), selected
+
+
+def is_bods_timetable_dataset_for_noc(dataset: dict[str, object], noc: str) -> bool:
+    if str(noc or '').strip().upper() != 'BNGN':
+        return True
+    description = str(dataset.get('description') or '').strip().lower()
+    return description == 'bee network bngn'
 
 
 def parse_bods_timestamp(value: str) -> datetime | None:

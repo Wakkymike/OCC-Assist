@@ -39,3 +39,14 @@ def test_discover_bngn_feed_id_keeps_current_when_no_match(monkeypatch):
     monkeypatch.setattr(app_module, 'fetch_bods_vehicles', lambda feed_id=None, timeout=20: ([], ''))
 
     assert app_module.discover_bngn_feed_id(25664, scan_range=2) == 25664
+
+
+def test_bngn_timetable_selection_requires_bngn_specific_dataset():
+    assert app_module.is_bods_timetable_dataset_for_noc(
+        {'description': 'Bee Network BNGN'},
+        'BNGN',
+    )
+    assert not app_module.is_bods_timetable_dataset_for_noc(
+        {'description': 'Bee Network BNML'},
+        'BNGN',
+    )
