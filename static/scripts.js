@@ -177,6 +177,8 @@ function initializeMap() {
   const stopToggle = document.querySelector('#bus-stops-toggle');
   const roadworksToggle = document.querySelector('#roadworks-toggle');
   const operatorToggles = document.querySelector('#operator-toggles');
+  const toolbarToggle = document.querySelector('#tracking-toolbar-toggle');
+  const toolbarContent = document.querySelector('#tracking-toolbar-content');
   const trackingApp = document.querySelector('#tracking-app');
   const sidebarEmpty = document.querySelector('#tracking-sidebar-empty');
   const sidebarPanel = document.querySelector('#tracking-sidebar-panel');
@@ -209,6 +211,14 @@ function initializeMap() {
   if (!mapContainer) {
     return;
   }
+
+  toolbarToggle?.addEventListener('click', () => {
+    const isExpanded = toolbarToggle.getAttribute('aria-expanded') === 'true';
+    toolbarToggle.setAttribute('aria-expanded', String(!isExpanded));
+    toolbarToggle.setAttribute('aria-label', isExpanded ? 'Expand map controls' : 'Collapse map controls');
+    toolbarToggle.querySelector('span').textContent = isExpanded ? '⌄' : '⌃';
+    if (toolbarContent) toolbarContent.hidden = isExpanded;
+  });
 
   const syncMapContainerSize = () => {
     const mapShell = document.querySelector('.map-shell-tracking');

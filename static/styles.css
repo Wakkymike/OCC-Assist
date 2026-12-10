@@ -378,22 +378,33 @@ body::before {
   background: rgba(7, 17, 31, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(8px);
-  transform: translateY(calc(-100% + 20px));
-  opacity: 0.24;
-  transition: transform 0.22s ease, opacity 0.22s ease;
-}
-
-.tracking-toolbar:hover,
-.tracking-toolbar:focus-within {
-  transform: translateY(0);
+  transform: none;
   opacity: 1;
 }
 
-@media (hover: none), (pointer: coarse) {
-  .tracking-toolbar {
-    transform: none;
-    opacity: 1;
-  }
+.tracking-toolbar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 28px;
+  margin: 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #f7fbff;
+  cursor: pointer;
+}
+
+.tracking-toolbar-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin-top: 6px;
+}
+
+.tracking-toolbar-content[hidden] {
+  display: none;
 }
 
 .toggle-switch {
@@ -2114,9 +2125,7 @@ h1, h2, h3,
 }
 
 .tracking-toolbar {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 12px;
+  display: block;
 }
 
 .tracking-sidebar {
@@ -2178,7 +2187,7 @@ h1, h2, h3,
   .overview-grid,
   .compact-fields,
   .hours-layout,
-  .tracking-toolbar {
+  .tracking-toolbar-content {
     grid-template-columns: 1fr;
   }
 }
