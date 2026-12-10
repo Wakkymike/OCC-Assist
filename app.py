@@ -59,6 +59,7 @@ GNW_GTFS_UPLOAD_PATH = GTFS_DIR / 'latest-gnw-gtfs.zip'
 GTFS_EXTRACT_DIR = GTFS_DIR / 'extracted'
 GTFS_CACHE_PATH = GTFS_DIR / 'routes-cache.json'
 NAPTAN_MERSEYSIDE_PATH = GTFS_DIR / 'naptan-merseyside.csv'
+STOP_ARRIVALS_DB_PATH = GTFS_DIR / 'stop-arrivals.db'
 GTFS_MANUAL_LOCK_PATH = GTFS_DIR / 'manual-lock.json'
 GTFS_MAX_UPLOAD_BYTES = int(os.environ.get('OCC_ASSIST_GTFS_MAX_UPLOAD_BYTES', '60000000'))
 GTFS_ALLOWED_AGENCY_ID = str(os.environ.get('OCC_ASSIST_GTFS_ALLOWED_AGENCY_ID', 'OP11122')).strip()
@@ -5121,6 +5122,80 @@ def get_cached_stop_payload(stop_id: str) -> dict[str, object] | None:
         return dict(payload) if isinstance(payload, dict) else None
 
 
+def get_fast_stop_payload(operator_code: str, stop_id: str) -> dict[str, object] | None:
+    normalized_operator = str(operator_code or '').strip().upper()
+    normalized_stop_id = str(stop_id or '').strip()
+    if not normalized_operator or not normalized_stop_id or not STOP_ARRIVALS_DB_PATH.exists():
+        return None
+
+    try:
+        with sqlite3.connect(STOP_ARRIVALS_DB_PATH) as database:
+            database.row_factory = sqlite3.Row
+            stop_row = database.execute(
+                '''
+                SELECT stop_id, naptan, name, latitude, longitude
+                FROM stop_metadata
+                WHERE operator_code = ? AND stop_id = ?
+                ''',
+                (normalized_operator, normalized_stop_id),
+            ).fetchone()
+            if stop_row is None:
+                return None
+            arrival_rows = database.execute(
+                '''
+                SELECT trip_id, route_id, route_label, direction, scheduled_time,
+                       destination, board_number, origin_departure_time
+                FROM stop_arrivals
+                WHERE operator_code = ? AND stop_id = ?
+                ORDER BY scheduled_time
+                ''',
+                (normalized_operator, normalized_stop_id),
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+
+    now = datetime.now(timezone.utc)
+    arrivals: list[dict[str, object]] = []
+    for row in arrival_rows:
+        scheduled_at = build_scheduled_stop_datetime(now, row['scheduled_time'], row['origin_departure_time'])
+        if scheduled_at is None or scheduled_at < now - timedelta(minutes=5):
+            continue
+        countdown_seconds = max(0, int((scheduled_at - now).total_seconds()))
+        arrivals.append(
+            {
+                'tripId': row['trip_id'],
+                'routeId': row['route_id'],
+                'service': row['route_label'] or row['route_id'] or 'Unknown',
+                'direction': normalize_gtfs_direction(row['direction']),
+                'destination': row['destination'] or 'Unknown',
+                'fleetNumber': None,
+                'boardNumber': row['board_number'],
+                'isLive': False,
+                'source': 'scheduled',
+                'countdownSeconds': countdown_seconds,
+                'countdownLabel': format_departure_countdown_label(countdown_seconds),
+                'expectedAt': scheduled_at.isoformat(),
+                'scheduledAt': scheduled_at.isoformat(),
+                'scheduledTime': format_local_clock_time(scheduled_at),
+                'operatorCode': normalized_operator,
+                'operatorLabel': str(TRACKING_OPERATOR_CONFIGS[normalized_operator]['label']),
+            }
+        )
+
+    arrivals.sort(key=lambda item: (int(item.get('countdownSeconds') or 0), str(item.get('service') or '')))
+    stop_payload = serialize_tracking_stop(
+        {
+            'stopId': stop_row['stop_id'],
+            'naptan': stop_row['naptan'],
+            'name': stop_row['name'],
+            'latitude': float(stop_row['latitude']),
+            'longitude': float(stop_row['longitude']),
+        }
+    )
+    stop_payload['nextArrivals'] = arrivals[:30]
+    return stop_payload
+
+
 def save_cached_operator_stop_arrivals(
     stop_id: str,
     arrivals: list[dict[str, object]],
@@ -5232,6 +5307,18 @@ def tracking_stop_details(stop_id: str):
     config = get_tracking_operator_config(operator_code)
     if config is None:
         return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404
+    if fast_mode:
+        fast_stop_payload = get_fast_stop_payload(operator_code, stop_id)
+        if fast_stop_payload is None:
+            return jsonify({'ok': False, 'message': 'Stop not found.'}), 404
+        return jsonify(
+            {
+                'ok': True,
+                'stop': fast_stop_payload,
+                'refreshedAt': datetime.now(timezone.utc).isoformat(),
+                'fast': True,
+            }
+        )
     try:
         cache = load_operator_gtfs_cache(operator_code)
     except RuntimeError as error:
