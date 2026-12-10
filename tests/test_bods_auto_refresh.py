@@ -95,6 +95,18 @@ def test_merge_operator_stop_arrivals_sorts_and_labels():
     assert [arrival['operatorLabel'] for arrival in merged] == ['GNW Birkenhead', 'Bee Network']
 
 
+def test_stop_arrivals_cache_returns_saved_payload(monkeypatch):
+    monkeypatch.setattr(app_module, '_stop_arrivals_cache', {})
+    app_module.save_cached_operator_stop_arrivals(
+        '1800SG44991',
+        [{'countdownSeconds': 60}],
+        {'id': '1800SG44991', 'name': 'A34 Bridge'},
+    )
+
+    assert app_module.get_cached_operator_stop_arrivals('1800SG44991') == [{'countdownSeconds': 60}]
+    assert app_module.get_cached_stop_payload('1800SG44991')['name'] == 'A34 Bridge'
+
+
 def test_route_shapes_are_capped_to_four_patterns(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, 'GTFS_ALLOWED_AGENCY_ID', '')
     (tmp_path / 'routes.txt').write_text(

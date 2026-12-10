@@ -1168,8 +1168,15 @@ function initializeMap() {
     const refreshSelectedStopDetails = () => {
       const stopId = String(selectedStopIdentifier || '').trim();
       if (!stopId || !window.OCC_ASSIST.trackingStopsUrl) return;
-      fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all`, { cache: 'no-store' })
+      const fastUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all&fast=1`;
+      const fullUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all`;
+      fetch(fastUrl, { cache: 'no-store' })
         .then((response) => response.json())
+        .then((payload) => {
+          if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
+          return fetch(fullUrl, { cache: 'no-store' });
+        })
+        .then((response) => response?.json())
         .then((payload) => {
           if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
         })

@@ -5040,6 +5040,8 @@ def tracking_stops():
 
 _departure_board_vehicles_lock = threading.Lock()
 _departure_board_vehicles: dict[str, dict[str, object]] = {}
+_stop_arrivals_cache_lock = threading.Lock()
+_stop_arrivals_cache: dict[str, dict[str, object]] = {}
 
 
 def get_departure_board_vehicles(
@@ -5092,15 +5094,77 @@ def merge_operator_stop_arrivals(
     return arrivals[:max_results]
 
 
+def get_cached_operator_stop_arrivals(
+    stop_id: str,
+) -> list[dict[str, object]] | None:
+    cache_key = str(stop_id or '').strip()
+    ttl = max(5, int(DEPARTURE_BOARD_REFRESH_SECONDS))
+    now_monotonic = time.monotonic()
+    with _stop_arrivals_cache_lock:
+        entry = _stop_arrivals_cache.get(cache_key)
+        if entry is None:
+            return None
+        loaded_at = float(entry.get('loadedAtMonotonic') or 0.0)
+        if now_monotonic - loaded_at >= ttl:
+            return None
+        arrivals = entry.get('arrivals')
+        return list(arrivals) if isinstance(arrivals, list) else None
+
+
+def get_cached_stop_payload(stop_id: str) -> dict[str, object] | None:
+    cache_key = str(stop_id or '').strip()
+    with _stop_arrivals_cache_lock:
+        entry = _stop_arrivals_cache.get(cache_key)
+        payload = entry.get('stopPayload') if entry else None
+        return dict(payload) if isinstance(payload, dict) else None
+
+
+def save_cached_operator_stop_arrivals(
+    stop_id: str,
+    arrivals: list[dict[str, object]],
+    stop_payload: dict[str, object] | None = None,
+) -> None:
+    cache_key = str(stop_id or '').strip()
+    with _stop_arrivals_cache_lock:
+        _stop_arrivals_cache[cache_key] = {
+            'loadedAtMonotonic': time.monotonic(),
+            'arrivals': list(arrivals),
+            'stopPayload': dict(stop_payload) if isinstance(stop_payload, dict) else None,
+        }
+
+
 @app.get('/api/tracking/stops/<stop_id>')
 @login_required('tracking')
 def tracking_stop_details(stop_id: str):
     operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    fast_mode = str(request.args.get('fast', '0')).strip().lower() in {'1', 'true', 'yes', 'on'}
     if operator_code == 'ALL':
+        now = datetime.now(timezone.utc)
+        cached_arrivals = None if fast_mode else get_cached_operator_stop_arrivals(stop_id)
+        if cached_arrivals is not None:
+            cached_stop_payload = get_cached_stop_payload(stop_id)
+            if cached_stop_payload is None:
+                cached_stop_payload = serialize_tracking_stop(
+                    {
+                        'stopId': stop_id,
+                        'naptan': stop_id,
+                        'name': 'Selected stop',
+                        'latitude': 0.0,
+                        'longitude': 0.0,
+                    }
+                )
+            cached_stop_payload['nextArrivals'] = cached_arrivals
+            return jsonify(
+                {
+                    'ok': True,
+                    'stop': cached_stop_payload,
+                    'refreshedAt': now.isoformat(),
+                    'cached': True,
+                }
+            )
         stop_payload = None
         operator_boards: list[tuple[str, str, list[dict[str, object]]]] = []
         warnings: list[str] = []
-        now = datetime.now(timezone.utc)
 
         for code in TRACKING_OPERATOR_CONFIGS:
             config = get_tracking_operator_config(code)
@@ -5130,7 +5194,7 @@ def tracking_stop_details(stop_id: str):
             if stop_payload is None:
                 stop_payload = serialize_tracking_stop(stop)
 
-            live_vehicles = get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+            live_vehicles = [] if fast_mode else get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
             trip_schedules = cache.get('tripSchedules', {}) if isinstance(cache, dict) else {}
             route_labels = {
                 str(route.get('id') or '').strip(): str(route.get('lineName') or route.get('label') or route.get('id') or '').strip()
@@ -5146,13 +5210,15 @@ def tracking_stop_details(stop_id: str):
                 max_results=30,
                 service_calendar=cache.get('serviceCalendar', {}) if isinstance(cache, dict) else {},
             )
-            if not board:
+            if not board and not fast_mode:
                 board = build_live_stop_arrivals(stop, live_vehicles, trip_schedules, max_results=30)
             operator_boards.append((code, str(config['label']), board))
 
         if stop_payload is None:
             return jsonify({'ok': False, 'message': 'Stop not found.'}), 404
         stop_payload['nextArrivals'] = merge_operator_stop_arrivals(operator_boards, max_results=30)
+        if not fast_mode:
+            save_cached_operator_stop_arrivals(stop_id, stop_payload['nextArrivals'], stop_payload)
         return jsonify(
             {
                 'ok': True,
