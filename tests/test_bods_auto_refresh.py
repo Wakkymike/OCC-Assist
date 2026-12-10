@@ -82,6 +82,36 @@ def test_naptan_merseyside_coordinates_are_loaded(monkeypatch, tmp_path):
     }
 
 
+def test_route_shapes_are_capped_to_four_patterns(monkeypatch, tmp_path):
+    monkeypatch.setattr(app_module, 'GTFS_ALLOWED_AGENCY_ID', '')
+    (tmp_path / 'routes.txt').write_text(
+        'route_id,agency_id,route_short_name,route_long_name\n'
+        'route-1,,1,Test route\n',
+        encoding='utf-8',
+    )
+    (tmp_path / 'trips.txt').write_text(
+        'route_id,service_id,trip_id,shape_id,direction_id\n'
+        'route-1,service-1,trip-1,shape-1,0\n'
+        'route-1,service-1,trip-2,shape-2,1\n'
+        'route-1,service-1,trip-3,shape-3,0\n'
+        'route-1,service-1,trip-4,shape-4,1\n'
+        'route-1,service-1,trip-5,shape-5,0\n'
+        'route-1,service-1,trip-6,shape-6,1\n',
+        encoding='utf-8',
+    )
+    shape_rows = ['shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence']
+    for index in range(1, 7):
+        shape_rows.extend([
+            f'shape-{index},53.4,-3.0,{index}',
+            f'shape-{index},53.5,-3.1,{index + 1}',
+        ])
+    (tmp_path / 'shapes.txt').write_text('\n'.join(shape_rows) + '\n', encoding='utf-8')
+
+    parsed = app_module.parse_gtfs_routes_from_directory(tmp_path)
+
+    assert len(parsed['featureCollection']['features']) == 4
+
+
 def test_gnw_upload_processing_rejects_other_operator(monkeypatch):
     monkeypatch.setattr(app_module, 'load_naptan_merseyside_stop_coordinates', lambda: {})
 

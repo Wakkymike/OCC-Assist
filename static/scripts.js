@@ -936,6 +936,64 @@ function initializeMap() {
       if (map.getLayer(routeLayerId)) map.setLayoutProperty(routeLayerId, 'visibility', visibility);
     };
 
+    const snapRouteCoordinatesToRoads = async (coordinates) => {
+      if (!window.MAPBOX_TOKEN || coordinates.length < 2) return coordinates;
+
+      const snappedCoordinates = [];
+      for (let start = 0; start < coordinates.length; start += 99) {
+        const chunk = coordinates.slice(start, start + 100);
+        if (chunk.length < 2) break;
+        const coordinateString = chunk.map((coordinate) => coordinate.join(',')).join(';');
+        const query = new URLSearchParams({
+          access_token: window.MAPBOX_TOKEN,
+          geometries: 'geojson',
+          overview: 'full',
+          tidy: 'true',
+        });
+        const response = await fetch(`https://api.mapbox.com/matching/v5/mapbox/driving/${encodeURIComponent(coordinateString)}?${query.toString()}`);
+        if (!response.ok) {
+          throw new Error(`Road snapping returned HTTP ${response.status}.`);
+        }
+        const payload = await response.json();
+        const matching = payload.matchings?.[0];
+        const matchingCoordinates = matching?.geometry?.coordinates;
+        if (!Array.isArray(matchingCoordinates) || matchingCoordinates.length < 2) {
+          throw new Error('Road snapping returned no matched geometry.');
+        }
+        if (start === 0) {
+          snappedCoordinates.push(...matchingCoordinates);
+        } else {
+          snappedCoordinates.push(...matchingCoordinates.slice(1));
+        }
+      }
+      return snappedCoordinates;
+    };
+
+    const snapRouteFeaturesToRoads = async (features) => {
+      let snappedCount = 0;
+      let failedCount = 0;
+      const snappedFeatures = await Promise.all(features.map(async (feature) => {
+        const coordinates = feature?.geometry?.coordinates;
+        if (!Array.isArray(coordinates) || coordinates.length < 2) return feature;
+        try {
+          const snappedCoordinates = await snapRouteCoordinatesToRoads(coordinates);
+          if (snappedCoordinates === coordinates) return feature;
+          snappedCount += 1;
+          return {
+            ...feature,
+            geometry: {
+              ...feature.geometry,
+              coordinates: snappedCoordinates,
+            },
+          };
+        } catch (error) {
+          failedCount += 1;
+          return feature;
+        }
+      }));
+      return { features: snappedFeatures, snappedCount, failedCount };
+    };
+
     const applyStopOverlay = (featureCollection, showOverlay) => {
       if (!canRenderMapOverlays()) return;
       ensureStopOverlayLayers();
@@ -1242,7 +1300,7 @@ function initializeMap() {
         const hasRouteSelection = Boolean(routeSelect?.value);
         const configured = payloads.some((payload) => payload.configured);
         const overlayVisible = overlayRequested && configured && hasRouteSelection;
-        const overlayData = hasRouteSelection
+        const rawOverlayData = hasRouteSelection
           ? {
               type: 'FeatureCollection',
               features: payloads.flatMap((payload) => (
@@ -1252,6 +1310,17 @@ function initializeMap() {
               )),
             }
           : emptyRouteFeatureCollection;
+
+        let overlayData = rawOverlayData;
+        let snappingMessage = '';
+        if (overlayVisible && rawOverlayData.features.length) {
+          setRouteStatus('Snapping selected route to roads...');
+          const snapped = await snapRouteFeaturesToRoads(rawOverlayData.features);
+          overlayData = { ...rawOverlayData, features: snapped.features };
+          if (snapped.failedCount) {
+            snappingMessage = ` ${snapped.failedCount} route pattern${snapped.failedCount === 1 ? '' : 's'} could not be snapped.`;
+          }
+        }
 
         applyRouteOverlay(overlayData, overlayVisible);
         setRouteControlsEnabled(overlayRequested && configured);
@@ -1277,7 +1346,7 @@ function initializeMap() {
         const selected = routeSelect?.value || '';
         const selectedRouteLabel = routeSelect?.selectedOptions?.[0]?.textContent || selected;
         const directionLabel = selectedDirectionValue === 'inbound' ? 'Showing inbound trips only.' : selectedDirectionValue === 'outbound' ? 'Showing outbound trips only.' : 'Showing inbound and outbound trips.';
-        setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selectedRouteLabel}. ${directionLabel}`);
+        setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selectedRouteLabel}. ${directionLabel}${snappingMessage}`);
       } catch (error) {
         if (requestId !== staticRoutesRequestId) return;
         applyRouteOverlay(emptyRouteFeatureCollection, false);

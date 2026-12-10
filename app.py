@@ -4023,6 +4023,8 @@ def parse_gtfs_routes_from_directory(extracted_dir: Path, allowed_route_prefixes
 
         route_feature_count = 0
         for shape_id in sorted(shape_ids):
+            if route_feature_count >= GTFS_MAX_FALLBACK_PATTERNS_PER_ROUTE:
+                break
             points = sorted(shapes.get(shape_id, []), key=lambda entry: entry[2])
             coordinates: list[list[float]] = []
             for longitude, latitude, _ in points:
@@ -4035,6 +4037,8 @@ def parse_gtfs_routes_from_directory(extracted_dir: Path, allowed_route_prefixes
 
             shape_directions = route_shape_directions.get(route_id, {}).get(shape_id, {'unknown'})
             for direction in sorted(shape_directions):
+                if route_feature_count >= GTFS_MAX_FALLBACK_PATTERNS_PER_ROUTE:
+                    break
                 features.append(
                     {
                         'type': 'Feature',
