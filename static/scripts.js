@@ -962,8 +962,8 @@ function initializeMap() {
       if (!routeSelect) return;
       const currentSelection = selectedRouteValue || routeSelect.value || '';
       routeSelect.innerHTML = ['<option value="">Select a service to display</option>', ...routes.map((route) => `<option value="${escapeHtml(route.id || '')}">${escapeHtml(route.label || route.lineName || route.id || 'Route')}</option>`)].join('');
-      const routeIds = routes.map((route) => String(route.id || ''));
-      routeSelect.value = routeIds.includes(currentSelection) ? currentSelection : '';
+      const routeKeys = routes.map((route) => String(route.key || ''));
+      routeSelect.value = routeKeys.includes(currentSelection) ? currentSelection : '';
     };
 
     const loadTrackingStops = async () => {
@@ -1207,12 +1207,18 @@ function initializeMap() {
       try {
         const selectedRouteValue = String(routeSelect?.value || '').trim();
         const selectedDirectionValue = directionSelect?.value || 'all';
-        const routeForFetch = selectedRouteValue || 'all';
+        const selectedOperatorCode = selectedRouteValue.includes(':')
+          ? selectedRouteValue.slice(0, selectedRouteValue.indexOf(':'))
+          : '';
+        const selectedRouteId = selectedRouteValue.includes(':')
+          ? selectedRouteValue.slice(selectedRouteValue.indexOf(':') + 1)
+          : '';
         const operatorCodes = trackingOperators.length
           ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
           : ['BNGN'];
         const payloads = await Promise.all(
           operatorCodes.map(async (operatorCode) => {
+            const routeForFetch = selectedOperatorCode === operatorCode ? selectedRouteId : 'all';
             const query = new URLSearchParams({ route: routeForFetch, direction: selectedDirectionValue, operator: operatorCode });
             const response = await fetch(`${window.OCC_ASSIST.trackingStaticRoutesUrl}?${query.toString()}`, { cache: 'no-store' });
             const payload = await response.json();
@@ -1221,10 +1227,14 @@ function initializeMap() {
           }),
         );
         if (requestId !== staticRoutesRequestId) return;
-        const routes = payloads.flatMap((payload) => (payload.routes || []).map((route) => ({
-          ...route,
-          label: `${payload.operatorLabel || payload.operatorCode || ''} ${route.label || route.lineName || route.id || ''}`.trim(),
-        })));
+        const routes = payloads.flatMap((payload) => {
+          if (selectedOperatorCode && payload.operatorCode !== selectedOperatorCode) return [];
+          return (payload.routes || []).map((route) => ({
+            ...route,
+            key: `${payload.operatorCode}:${route.id}`,
+            label: `${payload.operatorLabel || payload.operatorCode || ''} ${route.label || route.lineName || route.id || ''}`.trim(),
+          }));
+        });
         updateRouteOptions(routes, selectedRouteValue);
         if (directionSelect) directionSelect.value = payloads[0]?.selectedDirection || selectedDirectionValue;
 
@@ -1235,7 +1245,11 @@ function initializeMap() {
         const overlayData = hasRouteSelection
           ? {
               type: 'FeatureCollection',
-              features: payloads.flatMap((payload) => payload.featureCollection?.features || []),
+              features: payloads.flatMap((payload) => (
+                payload.operatorCode === selectedOperatorCode
+                  ? payload.featureCollection?.features || []
+                  : []
+              )),
             }
           : emptyRouteFeatureCollection;
 
@@ -1261,8 +1275,9 @@ function initializeMap() {
         }
 
         const selected = routeSelect?.value || '';
+        const selectedRouteLabel = routeSelect?.selectedOptions?.[0]?.textContent || selected;
         const directionLabel = selectedDirectionValue === 'inbound' ? 'Showing inbound trips only.' : selectedDirectionValue === 'outbound' ? 'Showing outbound trips only.' : 'Showing inbound and outbound trips.';
-        setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selected}. ${directionLabel}`);
+        setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selectedRouteLabel}. ${directionLabel}`);
       } catch (error) {
         if (requestId !== staticRoutesRequestId) return;
         applyRouteOverlay(emptyRouteFeatureCollection, false);
