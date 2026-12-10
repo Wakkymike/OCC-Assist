@@ -5252,7 +5252,7 @@ def tracking_stop_details(stop_id: str):
     if stop is None:
         return jsonify({'ok': False, 'message': 'Stop not found.'}), 404
 
-    live_vehicles = get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+    live_vehicles = [] if fast_mode else get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
     trip_schedules = cache.get('tripSchedules', {}) if isinstance(cache, dict) else {}
     now = datetime.now(timezone.utc)
     route_labels = {
@@ -5267,10 +5267,10 @@ def tracking_stop_details(stop_id: str):
         live_vehicles,
         route_labels,
         now,
-        max_results=6,
+        max_results=30,
         service_calendar=cache.get('serviceCalendar', {}) if isinstance(cache, dict) else {},
     )
-    if not stop_payload['nextArrivals']:
+    if not stop_payload['nextArrivals'] and not fast_mode:
         stop_payload['nextArrivals'] = build_live_stop_arrivals(stop, live_vehicles, trip_schedules, max_results=6)
     return jsonify(
         {

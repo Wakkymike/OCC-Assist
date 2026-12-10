@@ -1168,43 +1168,46 @@ function initializeMap() {
     const refreshSelectedStopDetails = () => {
       const stopId = String(selectedStopIdentifier || '').trim();
       if (!stopId || !window.OCC_ASSIST.trackingStopsUrl) return;
-      const fastUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all&fast=1`;
-      fetch(fastUrl, { cache: 'no-store' })
-        .then((response) => response.json())
-        .then(async (payload) => {
-          if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
-          const operatorResults = [];
-          for (const operator of trackingOperators) {
-            try {
-              const response = await fetch(
-                `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operator.code)}`,
-                { cache: 'no-store' },
-              );
-              const payload = await response.json();
-              operatorResults.push({ operator, payload });
-            } catch (error) {
-              operatorResults.push({ operator, payload: null });
-            }
+      const renderOperatorResults = (operatorResults) => {
+        const validResults = operatorResults.filter((result) => result.payload?.ok && result.payload.stop);
+        if (!validResults.length) return;
+        const stopPayload = { ...validResults[0].payload.stop };
+        const arrivals = validResults.flatMap((result) => (
+          (result.payload.stop.nextArrivals || []).map((arrival) => ({
+            ...arrival,
+            operatorCode: result.operator.code,
+            operatorLabel: result.operator.label,
+          }))
+        ));
+        arrivals.sort((left, right) => (
+          Number(left.countdownSeconds || 0) - Number(right.countdownSeconds || 0)
+        ));
+        stopPayload.nextArrivals = arrivals.slice(0, 30);
+        setSidebarStop(stopPayload);
+      };
+
+      const fetchOperatorResults = async (fastMode) => {
+        const operatorResults = [];
+        for (const operator of trackingOperators) {
+          try {
+            const suffix = fastMode ? '&fast=1' : '';
+            const response = await fetch(
+              `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operator.code)}${suffix}`,
+              { cache: 'no-store' },
+            );
+            const payload = await response.json();
+            operatorResults.push({ operator, payload });
+            if (fastMode) renderOperatorResults(operatorResults);
+          } catch (error) {
+            operatorResults.push({ operator, payload: null });
           }
-          return operatorResults;
-        })
-        .then((operatorResults) => {
-          const validResults = operatorResults.filter((result) => result.payload?.ok && result.payload.stop);
-          if (!validResults.length) return;
-          const stopPayload = { ...validResults[0].payload.stop };
-          const arrivals = validResults.flatMap((result) => (
-            (result.payload.stop.nextArrivals || []).map((arrival) => ({
-              ...arrival,
-              operatorCode: result.operator.code,
-              operatorLabel: result.operator.label,
-            }))
-          ));
-          arrivals.sort((left, right) => (
-            Number(left.countdownSeconds || 0) - Number(right.countdownSeconds || 0)
-          ));
-          stopPayload.nextArrivals = arrivals.slice(0, 30);
-          setSidebarStop(stopPayload);
-        })
+        }
+        return operatorResults;
+      };
+
+      fetchOperatorResults(true)
+        .then(() => fetchOperatorResults(false))
+        .then(renderOperatorResults)
         .catch(() => {});
     };
 
