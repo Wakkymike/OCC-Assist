@@ -1169,16 +1169,35 @@ function initializeMap() {
       const stopId = String(selectedStopIdentifier || '').trim();
       if (!stopId || !window.OCC_ASSIST.trackingStopsUrl) return;
       const fastUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all&fast=1`;
-      const fullUrl = `${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=all`;
       fetch(fastUrl, { cache: 'no-store' })
         .then((response) => response.json())
         .then((payload) => {
           if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
-          return fetch(fullUrl, { cache: 'no-store' });
+          return Promise.all(
+            trackingOperators.map((operator) =>
+              fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operator.code)}`, { cache: 'no-store' })
+                .then((response) => response.json())
+                .then((payload) => ({ operator, payload }))
+                .catch(() => ({ operator, payload: null }))
+            )
+          );
         })
-        .then((response) => response?.json())
-        .then((payload) => {
-          if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
+        .then((operatorResults) => {
+          const validResults = operatorResults.filter((result) => result.payload?.ok && result.payload.stop);
+          if (!validResults.length) return;
+          const stopPayload = { ...validResults[0].payload.stop };
+          const arrivals = validResults.flatMap((result) => (
+            (result.payload.stop.nextArrivals || []).map((arrival) => ({
+              ...arrival,
+              operatorCode: result.operator.code,
+              operatorLabel: result.operator.label,
+            }))
+          ));
+          arrivals.sort((left, right) => (
+            Number(left.countdownSeconds || 0) - Number(right.countdownSeconds || 0)
+          ));
+          stopPayload.nextArrivals = arrivals.slice(0, 30);
+          setSidebarStop(stopPayload);
         })
         .catch(() => {});
     };

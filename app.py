@@ -5043,8 +5043,6 @@ _departure_board_vehicles_lock = threading.Lock()
 _departure_board_vehicles: dict[str, dict[str, object]] = {}
 _stop_arrivals_cache_lock = threading.Lock()
 _stop_arrivals_cache: dict[str, dict[str, object]] = {}
-_stop_arrivals_background_lock = threading.Lock()
-_stop_arrivals_background_ids: set[str] = set()
 
 
 def get_departure_board_vehicles(
@@ -5137,27 +5135,6 @@ def save_cached_operator_stop_arrivals(
         }
 
 
-def start_stop_arrivals_background_refresh(stop_id: str) -> None:
-    cache_key = str(stop_id or '').strip()
-    with _stop_arrivals_background_lock:
-        if cache_key in _stop_arrivals_background_ids:
-            return
-        _stop_arrivals_background_ids.add(cache_key)
-
-    def refresh() -> None:
-        try:
-            with app.test_request_context(
-                f'/api/tracking/stops/{stop_id}?operator=all',
-                method='GET',
-            ):
-                tracking_stop_details.__wrapped__(stop_id)
-        finally:
-            with _stop_arrivals_background_lock:
-                _stop_arrivals_background_ids.discard(cache_key)
-
-    threading.Thread(target=refresh, daemon=True).start()
-
-
 @app.get('/api/tracking/stops/<stop_id>')
 @login_required('tracking')
 def tracking_stop_details(stop_id: str):
@@ -5187,9 +5164,6 @@ def tracking_stop_details(stop_id: str):
                     'cached': True,
                 }
             )
-        if not fast_mode:
-            start_stop_arrivals_background_refresh(stop_id)
-            fast_mode = True
         stop_payload = None
         operator_boards: list[tuple[str, str, list[dict[str, object]]]] = []
         warnings: list[str] = []
