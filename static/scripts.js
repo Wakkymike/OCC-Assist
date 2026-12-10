@@ -961,7 +961,7 @@ function initializeMap() {
     const updateRouteOptions = (routes, selectedRouteValue) => {
       if (!routeSelect) return;
       const currentSelection = selectedRouteValue || routeSelect.value || '';
-      routeSelect.innerHTML = ['<option value="">Select a service to display</option>', ...routes.map((route) => `<option value="${escapeHtml(route.id || '')}">${escapeHtml(route.label || route.lineName || route.id || 'Route')}</option>`)].join('');
+      routeSelect.innerHTML = ['<option value="">Select a service to display</option>', ...routes.map((route) => `<option value="${escapeHtml(route.key || route.id || '')}">${escapeHtml(route.label || route.lineName || route.id || 'Route')}</option>`)].join('');
       const routeKeys = routes.map((route) => String(route.key || ''));
       routeSelect.value = routeKeys.includes(currentSelection) ? currentSelection : '';
     };
