@@ -57,6 +57,7 @@ GTFS_DIR = INSTANCE_DIR / 'gtfs'
 GTFS_UPLOAD_PATH = GTFS_DIR / 'latest-gtfs.zip'
 GTFS_EXTRACT_DIR = GTFS_DIR / 'extracted'
 GTFS_CACHE_PATH = GTFS_DIR / 'routes-cache.json'
+NAPTAN_MERSEYSIDE_PATH = GTFS_DIR / 'naptan-merseyside.csv'
 GTFS_MANUAL_LOCK_PATH = GTFS_DIR / 'manual-lock.json'
 GTFS_MAX_UPLOAD_BYTES = int(os.environ.get('OCC_ASSIST_GTFS_MAX_UPLOAD_BYTES', '60000000'))
 GTFS_ALLOWED_AGENCY_ID = str(os.environ.get('OCC_ASSIST_GTFS_ALLOWED_AGENCY_ID', 'OP11122')).strip()
@@ -101,7 +102,12 @@ TRACKING_OPERATOR_CONFIGS = {
     'BNSM': {'label': 'Stagecoach', 'feedId': '25669', 'timetableNoc': 'BNSM'},
     'BNML': {'label': 'Metroline', 'feedId': '25668', 'timetableNoc': 'BNML'},
     'BNVB': {'label': 'Vision Bus', 'feedId': '25667', 'timetableNoc': 'BNVB'},
-    'GNW': {'label': 'GNW Birkenhead', 'feedId': '26695', 'timetableNoc': 'GONW'},
+    'GNW': {
+        'label': 'GNW Birkenhead',
+        'feedId': '26695',
+        'timetableNoc': 'MNGN',
+        'timetableDatasetId': '26674',
+    },
 }
 _last_data_health_run_monotonic = 0.0
 _bods_vehicle_cache_lock = threading.Lock()
@@ -895,12 +901,46 @@ def get_latest_bods_timetable_dataset_download_url(
     return str(selected.get('url') or ''), selected
 
 
+def get_bods_timetable_dataset_download_url(dataset_id: str) -> tuple[str, dict[str, object]]:
+    normalized_id = str(dataset_id or '').strip()
+    if not normalized_id:
+        raise ValueError('A BODS timetable dataset ID is required.')
+    url = f'https://data.bus-data.dft.gov.uk/timetable/dataset/{normalized_id}/download/'
+    return url, {'id': normalized_id}
+
+
 def is_bods_timetable_dataset_for_noc(dataset: dict[str, object], noc: str) -> bool:
     normalized_noc = str(noc or '').strip().upper()
     if normalized_noc not in {'BNGN', 'BNDB', 'BNFM', 'BNSM', 'BNML', 'BNVB'}:
         return True
     description = str(dataset.get('description') or '').strip().lower()
     return description == f'bee network {normalized_noc.lower()}'
+
+
+def load_naptan_merseyside_stop_coordinates() -> dict[str, tuple[float, float]]:
+    if NAPTAN_MERSEYSIDE_PATH.exists():
+        csv_bytes = NAPTAN_MERSEYSIDE_PATH.read_bytes()
+    else:
+        url = 'https://naptan.api.dft.gov.uk/v1/access-nodes?atcoAreaCodes=280&dataFormat=csv'
+        try:
+            with urlopen(url, timeout=GTFS_AUTO_DOWNLOAD_TIMEOUT_SECONDS) as response:
+                csv_bytes = response.read()
+        except (HTTPError, URLError) as error:
+            raise RuntimeError(f'Unable to download Merseyside NaPTAN stop data: {error}') from error
+        NAPTAN_MERSEYSIDE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        NAPTAN_MERSEYSIDE_PATH.write_bytes(csv_bytes)
+
+    coordinates: dict[str, tuple[float, float]] = {}
+    for row in csv.DictReader(io.StringIO(csv_bytes.decode('utf-8-sig', errors='replace'))):
+        stop_id = str(row.get('ATCOCode') or '').strip()
+        try:
+            longitude = float(str(row.get('Longitude') or '').strip())
+            latitude = float(str(row.get('Latitude') or '').strip())
+        except ValueError:
+            continue
+        if stop_id:
+            coordinates[stop_id] = (longitude, latitude)
+    return coordinates
 
 
 def parse_bods_timestamp(value: str) -> datetime | None:
@@ -3314,7 +3354,10 @@ def process_street_manager_event(message: dict[str, object]) -> None:
         _save_roadworks_event_store(store)
 
 
-def unzip_gtfs_archive(zip_bytes: bytes) -> Path:
+def unzip_gtfs_archive(
+    zip_bytes: bytes,
+    stop_coordinates: dict[str, tuple[float, float]] | None = None,
+) -> Path:
     GTFS_DIR.mkdir(parents=True, exist_ok=True)
     if GTFS_EXTRACT_DIR.exists():
         shutil.rmtree(GTFS_EXTRACT_DIR)
@@ -3345,7 +3388,7 @@ def unzip_gtfs_archive(zip_bytes: bytes) -> Path:
 
     # If this is a TransXChange ZIP, synthesize GTFS text files for downstream parsing.
     if find_gtfs_file(GTFS_EXTRACT_DIR, 'routes.txt') is None:
-        convert_transxchange_directory_to_gtfs(GTFS_EXTRACT_DIR)
+        convert_transxchange_directory_to_gtfs(GTFS_EXTRACT_DIR, stop_coordinates)
 
     return GTFS_EXTRACT_DIR
 
@@ -3460,7 +3503,10 @@ def extract_transxchange_section_sequences(root: ET.Element, namespace: dict[str
     return sequences
 
 
-def convert_transxchange_directory_to_gtfs(extracted_dir: Path) -> bool:
+def convert_transxchange_directory_to_gtfs(
+    extracted_dir: Path,
+    stop_coordinates: dict[str, tuple[float, float]] | None = None,
+) -> bool:
     xml_files = [path for path in extracted_dir.rglob('*.xml') if path.is_file()]
     if not xml_files:
         return False
@@ -3506,7 +3552,10 @@ def convert_transxchange_directory_to_gtfs(extracted_dir: Path) -> bool:
                 lon = float(lon_text)
                 lat = float(lat_text)
             except ValueError:
-                continue
+                coordinates = (stop_coordinates or {}).get(stop_ref)
+                if coordinates is None:
+                    continue
+                lon, lat = coordinates
             stops_lookup[stop_ref] = {
                 'stop_id': stop_ref,
                 'stop_code': stop_ref,
@@ -4217,14 +4266,19 @@ def refresh_operator_gtfs_cache(operator_code: str) -> dict[str, object]:
         raise ValueError('Unknown tracking operator.')
 
     timetable_noc = str(config['timetableNoc']).strip().upper()
-    download_url, dataset_meta = get_latest_bods_timetable_dataset_download_url(timetable_noc)
+    timetable_dataset_id = str(config.get('timetableDatasetId') or '').strip()
+    if timetable_dataset_id:
+        download_url, dataset_meta = get_bods_timetable_dataset_download_url(timetable_dataset_id)
+    else:
+        download_url, dataset_meta = get_latest_bods_timetable_dataset_download_url(timetable_noc)
     if not download_url:
         raise RuntimeError(f'No published BODS timetable ZIP found for NOC {timetable_noc}.')
 
     try:
         with urlopen(download_url, timeout=GTFS_AUTO_DOWNLOAD_TIMEOUT_SECONDS) as response:
             zip_bytes = response.read()
-        extracted_dir = unzip_gtfs_archive(zip_bytes)
+        stop_coordinates = load_naptan_merseyside_stop_coordinates() if operator_code == 'GNW' else None
+        extracted_dir = unzip_gtfs_archive(zip_bytes, stop_coordinates)
         parsed = parse_gtfs_routes_from_directory(extracted_dir)
     except (OSError, ValueError, HTTPError, URLError) as error:
         raise RuntimeError(f'Unable to prepare the {timetable_noc} timetable cache: {error}') from error

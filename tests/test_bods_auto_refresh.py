@@ -59,10 +59,24 @@ def test_tracking_operator_configs_include_requested_feeds():
     assert app_module.get_tracking_operator_config('BNML')['feedId'] == '25668'
     assert app_module.get_tracking_operator_config('BNVB')['feedId'] == '25667'
     assert app_module.get_tracking_operator_config('GNW')['feedId'] == '26695'
-    assert app_module.get_tracking_operator_config('GNW')['timetableNoc'] == 'GONW'
+    assert app_module.get_tracking_operator_config('GNW')['timetableNoc'] == 'MNGN'
+    assert app_module.get_tracking_operator_config('GNW')['timetableDatasetId'] == '26674'
 
 
 def test_bngn_feed_config_uses_live_environment_feed_id(monkeypatch):
     monkeypatch.setitem(app_module.app.config, 'BODS_FEED_ID', '25665')
 
     assert app_module.get_tracking_operator_config('BNGN')['feedId'] == '25665'
+
+
+def test_naptan_merseyside_coordinates_are_loaded(monkeypatch, tmp_path):
+    naptan_path = tmp_path / 'naptan-merseyside.csv'
+    naptan_path.write_text(
+        'ATCOCode,Longitude,Latitude\n2800S12345A,-3.0123,53.4567\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(app_module, 'NAPTAN_MERSEYSIDE_PATH', naptan_path)
+
+    assert app_module.load_naptan_merseyside_stop_coordinates() == {
+        '2800S12345A': (-3.0123, 53.4567),
+    }
