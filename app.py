@@ -1562,6 +1562,7 @@ def discover_bngn_feed_id(current_feed_id: int, scan_range: int | None = None) -
 def fetch_bods_vehicles_cached(
     force: bool = False,
     feed_id: str | None = None,
+    timeout: int = 20,
 ) -> tuple[list[dict[str, object]], str]:
     cache_ttl = max(1, int(BODS_VEHICLE_CACHE_SECONDS))
     now_monotonic = time.monotonic()
@@ -1582,7 +1583,7 @@ def fetch_bods_vehicles_cached(
             return list(cache.get('vehicles') or []), str(cache.get('sourceTimestamp') or '')
 
     try:
-        vehicles, source_timestamp = fetch_bods_vehicles(selected_feed_id)
+        vehicles, source_timestamp = fetch_bods_vehicles(selected_feed_id, timeout=timeout)
     except Exception:
         with _bods_vehicle_cache_lock:
             cache = _bods_vehicle_caches[selected_feed_id]
@@ -5048,6 +5049,7 @@ _stop_arrivals_cache: dict[str, dict[str, object]] = {}
 def get_departure_board_vehicles(
     cache: dict[str, object] | None,
     feed_id: str | None = None,
+    timeout: int = 20,
 ) -> list[dict[str, object]]:
     """Enriching every vehicle is costly, so refresh the board's view on a fixed interval."""
     ttl = max(5, int(DEPARTURE_BOARD_REFRESH_SECONDS))
@@ -5064,7 +5066,7 @@ def get_departure_board_vehicles(
             return list(feed_cache.get('vehicles') or [])
 
     try:
-        raw_vehicles, _ = fetch_bods_vehicles_cached(feed_id=selected_feed_id)
+        raw_vehicles, _ = fetch_bods_vehicles_cached(feed_id=selected_feed_id, timeout=timeout)
     except Exception:
         raw_vehicles = []
     enriched = enrich_tracking_vehicles(raw_vehicles, cache) if raw_vehicles else []
@@ -5171,9 +5173,9 @@ def tracking_stop_details(stop_id: str):
         if not fast_mode:
             def fetch_operator_live(code: str, config: dict[str, object]) -> tuple[str, list[dict[str, object]]]:
                 cache = load_operator_gtfs_cache(code)
-                return code, get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+                return code, get_departure_board_vehicles(cache, feed_id=str(config['feedId']), timeout=5)
 
-            with ThreadPoolExecutor(max_workers=len(TRACKING_OPERATOR_CONFIGS)) as executor:
+            with ThreadPoolExecutor(max_workers=3) as executor:
                 futures = {
                     code: executor.submit(fetch_operator_live, code, config)
                     for code, config in (
