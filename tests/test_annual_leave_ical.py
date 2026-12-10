@@ -93,3 +93,35 @@ def test_multi_day_annual_leave_appears_on_each_overlapping_period_day():
     days = app_module.serialize_period_shift_days(events, period_start, period_end)
 
     assert [len(day['shifts']) for day in days] == [1, 1, 1]
+
+
+def test_overnight_shift_appears_only_on_start_day():
+    period_start = datetime(2026, 9, 1, tzinfo=app_module.LONDON_TZ)
+    period_end = datetime(2026, 9, 4, tzinfo=app_module.LONDON_TZ)
+    events = [
+        {
+            'start': datetime(2026, 9, 1, 22, 0, tzinfo=timezone.utc),
+            'end': datetime(2026, 9, 2, 6, 0, tzinfo=timezone.utc),
+            'summary': 'Night shift',
+            'location': '',
+            'eventType': 'shift',
+        }
+    ]
+
+    days = app_module.serialize_period_shift_days(events, period_start, period_end)
+
+    assert [len(day['shifts']) for day in days] == [1, 0, 0]
+
+
+def test_historical_period_filter_keeps_previous_shifts():
+    period_start = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    period_end = datetime(2026, 9, 8, tzinfo=timezone.utc)
+    now = datetime(2026, 9, 10, tzinfo=timezone.utc)
+    events = [
+        {
+            'start': datetime(2026, 9, 2, tzinfo=timezone.utc),
+            'end': datetime(2026, 9, 2, 8, tzinfo=timezone.utc),
+        }
+    ]
+
+    assert app_module.filter_period_shift_events(events, period_start, period_end, -1, now) == events

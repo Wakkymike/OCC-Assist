@@ -785,10 +785,13 @@ def daily_overview_upcoming_shifts():
     except RuntimeError as error:
         return jsonify({'ok': False, 'configured': True, 'message': str(error)}), 503
 
-    filtered_events = [
-        event for event in all_events
-        if event['end'] >= now_utc and event['start'] < period_end_utc and event['end'] > period_start_utc
-    ]
+    filtered_events = filter_period_shift_events(
+        all_events,
+        period_start_utc,
+        period_end_utc,
+        offset,
+        now_utc,
+    )
     include_rest_days = str(request.args.get('includeRestDays', '1')).strip().lower() not in {
         '0',
         'false',
@@ -1168,6 +1171,21 @@ def get_period_bounds(scope: str, offset: int) -> tuple[datetime, datetime, str]
     return period_start, period_end, label
 
 
+def filter_period_shift_events(
+    events: list[dict[str, object]],
+    period_start_utc: datetime,
+    period_end_utc: datetime,
+    offset: int,
+    now_utc: datetime,
+) -> list[dict[str, object]]:
+    return [
+        event for event in events
+        if (offset < 0 or event['end'] >= now_utc)
+        and event['start'] < period_end_utc
+        and event['end'] > period_start_utc
+    ]
+
+
 def serialize_period_shift_days(events: list[dict[str, object]], period_start_local: datetime, period_end_local: datetime) -> list[dict[str, object]]:
     days: list[dict[str, object]] = []
     day_start_local = period_start_local
@@ -1175,10 +1193,13 @@ def serialize_period_shift_days(events: list[dict[str, object]], period_start_lo
         day_end_local = day_start_local + timedelta(days=1)
         day_start_utc = day_start_local.astimezone(timezone.utc)
         day_end_utc = day_end_local.astimezone(timezone.utc)
-        day_events = [
-            event for event in events
-            if event['start'] < day_end_utc and event['end'] > day_start_utc
-        ]
+        day_events = []
+        for event in events:
+            is_annual_leave = str(event.get('eventType') or '').lower() == 'annual_leave'
+            starts_on_day = event['start'].astimezone(LONDON_TZ).date() == day_start_local.date()
+            overlaps_day = event['start'] < day_end_utc and event['end'] > day_start_utc
+            if starts_on_day or (is_annual_leave and overlaps_day):
+                day_events.append(event)
         days.append(
             {
                 'dateIso': day_start_local.date().isoformat(),
