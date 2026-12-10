@@ -80,3 +80,14 @@ def test_naptan_merseyside_coordinates_are_loaded(monkeypatch, tmp_path):
     assert app_module.load_naptan_merseyside_stop_coordinates() == {
         '2800S12345A': (-3.0123, 53.4567),
     }
+
+
+def test_gnw_upload_processing_rejects_other_operator(monkeypatch):
+    monkeypatch.setattr(app_module, 'load_naptan_merseyside_stop_coordinates', lambda: {})
+
+    try:
+        app_module.process_operator_gtfs_upload(b'', 'routes.zip', 'BNGN')
+    except ValueError as error:
+        assert 'Only GNW' in str(error)
+    else:
+        raise AssertionError('Expected other operators to be rejected')

@@ -2624,6 +2624,11 @@ function initializeUsersPage() {
   const gtfsUploadMessage = document.querySelector('#gtfs-upload-message');
   const gtfsUploadSummary = document.querySelector('#gtfs-upload-summary');
   const refreshGtfsStatusButton = document.querySelector('#refresh-gtfs-status');
+  const gnwGtfsUploadForm = document.querySelector('#gnw-gtfs-upload-form');
+  const gnwGtfsFileInput = document.querySelector('#gnw-gtfs-file');
+  const gnwGtfsUploadMessage = document.querySelector('#gnw-gtfs-upload-message');
+  const gnwGtfsUploadSummary = document.querySelector('#gnw-gtfs-upload-summary');
+  const refreshGnWGtfsStatusButton = document.querySelector('#refresh-gnw-gtfs-status');
     const toggleGtfsManualLockButton = document.querySelector('#toggle-gtfs-manual-lock');
   const roadworksUploadMessage = document.querySelector('#roadworks-upload-message');
   const roadworksUploadSummary = document.querySelector('#roadworks-upload-summary');
@@ -2792,6 +2797,22 @@ function initializeUsersPage() {
             : 'Manual upload lock is OFF. Auto-download updates are allowed.';
         }
       }
+  };
+
+  const loadGnWGtfsStatus = async () => {
+    if (!window.OCC_ASSIST.gnwGtfsStatusUrl || !gnwGtfsUploadSummary) return;
+    const response = await fetch(window.OCC_ASSIST.gnwGtfsStatusUrl, { cache: 'no-store' });
+    const payload = await response.json();
+    if (!response.ok || !payload.ok) {
+      throw new Error(payload.message || 'Unable to load GNW route status.');
+    }
+    if (!payload.configured) {
+      gnwGtfsUploadSummary.textContent = payload.message || 'No GNW Birkenhead route ZIP uploaded yet.';
+      return;
+    }
+    const uploadedAt = payload.uploadedAt ? new Date(payload.uploadedAt).toLocaleString() : 'Unknown';
+    const filename = payload.originalFilename || 'Uploaded file';
+    gnwGtfsUploadSummary.textContent = `${payload.routeCount} GNW routes available from ${filename} (uploaded ${uploadedAt}).`;
   };
 
 
@@ -3308,6 +3329,40 @@ function initializeUsersPage() {
       }
   }
 
+  if (gnwGtfsUploadForm && gnwGtfsFileInput && gnwGtfsUploadMessage && gnwGtfsUploadSummary) {
+    gnwGtfsUploadForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const file = gnwGtfsFileInput.files?.[0] || null;
+      if (!file) {
+        setMessage(gnwGtfsUploadMessage, 'Choose a GNW Birkenhead ZIP file before uploading.', 'error');
+        return;
+      }
+      const formData = new FormData();
+      formData.append('gnwGtfsZipFile', file);
+      setMessage(gnwGtfsUploadMessage, 'Uploading and processing GNW route ZIP...');
+      try {
+        const response = await fetch(window.OCC_ASSIST.gnwGtfsUploadUrl, {
+          method: 'POST',
+          body: formData,
+        });
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) {
+          throw new Error(payload.message || 'Unable to upload GNW route ZIP.');
+        }
+        setMessage(gnwGtfsUploadMessage, `Upload complete. ${payload.routeCount} GNW routes processed.`, 'success');
+        gnwGtfsUploadForm.reset();
+        await loadGnWGtfsStatus();
+      } catch (error) {
+        setMessage(gnwGtfsUploadMessage, error.message || 'Unable to upload GNW route ZIP.', 'error');
+      }
+    });
+    refreshGnWGtfsStatusButton?.addEventListener('click', () => {
+      loadGnWGtfsStatus().catch((error) => {
+        setMessage(gnwGtfsUploadMessage, error.message || 'Unable to refresh GNW route status.', 'error');
+      });
+    });
+  }
+
   if (refreshRoadworksStatusButton && roadworksUploadMessage) {
     refreshRoadworksStatusButton.addEventListener('click', () => {
       setMessage(roadworksUploadMessage, 'Refreshing roadworks status...');
@@ -3354,6 +3409,11 @@ function initializeUsersPage() {
     loadGtfsStatus().catch((error) => {
       if (gtfsUploadMessage) {
         setMessage(gtfsUploadMessage, error.message || 'Unable to load GTFS status.', 'error');
+      }
+      if (gnwGtfsUploadSummary) {
+        loadGnWGtfsStatus().catch((error) => {
+          setMessage(gnwGtfsUploadMessage, error.message || 'Unable to load GNW route status.', 'error');
+        });
       }
     });
   }

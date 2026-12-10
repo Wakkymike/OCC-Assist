@@ -55,6 +55,7 @@ SNAPSHOT_RETENTION_DAYS = 14
 SNAPSHOT_RETENTION_SECONDS = SNAPSHOT_RETENTION_DAYS * 24 * 60 * 60
 GTFS_DIR = INSTANCE_DIR / 'gtfs'
 GTFS_UPLOAD_PATH = GTFS_DIR / 'latest-gtfs.zip'
+GNW_GTFS_UPLOAD_PATH = GTFS_DIR / 'latest-gnw-gtfs.zip'
 GTFS_EXTRACT_DIR = GTFS_DIR / 'extracted'
 GTFS_CACHE_PATH = GTFS_DIR / 'routes-cache.json'
 NAPTAN_MERSEYSIDE_PATH = GTFS_DIR / 'naptan-merseyside.csv'
@@ -4241,6 +4242,28 @@ def save_gtfs_data(
     return payload
 
 
+def process_operator_gtfs_upload(
+    zip_bytes: bytes,
+    original_filename: str,
+    operator_code: str,
+) -> dict[str, object]:
+    normalized_operator = str(operator_code or '').strip().upper()
+    if normalized_operator != 'GNW':
+        raise ValueError('Only GNW Birkenhead route uploads are supported here.')
+
+    stop_coordinates = load_naptan_merseyside_stop_coordinates()
+    extracted_dir = unzip_gtfs_archive(zip_bytes, stop_coordinates)
+    parsed = parse_gtfs_routes_from_directory(extracted_dir)
+    cache_path = get_operator_gtfs_cache_path(normalized_operator)
+    return save_gtfs_data(
+        zip_bytes,
+        parsed,
+        original_filename,
+        cache_path=cache_path,
+        upload_path=GNW_GTFS_UPLOAD_PATH,
+    )
+
+
 _operator_gtfs_cache_lock = threading.Lock()
 
 
@@ -4646,6 +4669,58 @@ def upload_gtfs():
         return jsonify({'ok': False, 'message': str(error)}), 400
 
     cache_payload = save_gtfs_data(raw, parsed, file.filename)
+    return jsonify(
+        {
+            'ok': True,
+            'routeCount': int(cache_payload.get('routeCount', 0)),
+            'uploadedAt': cache_payload.get('uploadedAt', ''),
+            'originalFilename': cache_payload.get('originalFilename', ''),
+        }
+    )
+
+
+@app.get('/api/admin/gnw-gtfs-status')
+@login_required('admin_privileges')
+def gnw_gtfs_status():
+    cache = read_gtfs_cache_file(get_operator_gtfs_cache_path('GNW'))
+    if cache is None:
+        return jsonify(
+            {
+                'ok': True,
+                'configured': False,
+                'message': 'No GNW Birkenhead route ZIP uploaded yet.',
+                'routeCount': 0,
+            }
+        )
+    return jsonify(
+        {
+            'ok': True,
+            'configured': True,
+            'uploadedAt': cache.get('uploadedAt', ''),
+            'originalFilename': cache.get('originalFilename', ''),
+            'routeCount': int(cache.get('routeCount', 0)),
+            'xmlSourceFileCount': int(cache.get('xmlSourceFileCount', 0) or 0),
+            'sourceRouteRowCount': int(cache.get('sourceRouteRowCount', 0) or 0),
+        }
+    )
+
+
+@app.post('/api/admin/gnw-gtfs-upload')
+@login_required('admin_privileges')
+def upload_gnw_gtfs():
+    file = request.files.get('gnwGtfsZipFile')
+    if file is None or not file.filename:
+        return jsonify({'ok': False, 'message': 'Select a GNW Birkenhead route ZIP file to upload.'}), 400
+
+    raw = file.stream.read(GTFS_MAX_UPLOAD_BYTES + 1)
+    if len(raw) > GTFS_MAX_UPLOAD_BYTES:
+        return jsonify({'ok': False, 'message': 'The file is too large.'}), 413
+
+    try:
+        cache_payload = process_operator_gtfs_upload(raw, file.filename, 'GNW')
+    except (OSError, RuntimeError, ValueError) as error:
+        return jsonify({'ok': False, 'message': str(error)}), 400
+
     return jsonify(
         {
             'ok': True,

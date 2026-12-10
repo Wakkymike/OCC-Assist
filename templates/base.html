@@ -26,6 +26,8 @@
         drivingSnapshotsUrl: {{ url_for('list_driving_snapshots') | tojson }},
         gtfsStatusUrl: {{ url_for('gtfs_status') | tojson }},
         gtfsUploadUrl: {{ url_for('upload_gtfs') | tojson }},
+        gnwGtfsStatusUrl: {{ url_for('gnw_gtfs_status') | tojson }},
+        gnwGtfsUploadUrl: {{ url_for('upload_gnw_gtfs') | tojson }},
         gtfsManualLockUrl: {{ (admin_gtfs_manual_lock_url | default('', true)) | tojson }},
         adminDataStatusUrl: {{ (admin_data_status_url | default('', true)) | tojson }},
         trackingRoadworksUrl: {{ (tracking_roadworks_url | default('', true)) | tojson }},

@@ -74,6 +74,23 @@
       <div id="gtfs-upload-message" class="message" aria-live="polite"></div>
     </section>
 
+    <section class="admin-card gnw-gtfs-upload-card">
+      <div class="section-row">
+        <h2>GNW Birkenhead route data</h2>
+        <button class="btn secondary compact" type="button" id="refresh-gnw-gtfs-status">Refresh status</button>
+      </div>
+      <p class="section-copy">Upload the GNW Birkenhead timetable ZIP. The app converts TransXChange route files, enriches Merseyside stop coordinates from NaPTAN, and creates inbound/outbound static routes for the tracking map.</p>
+      <form id="gnw-gtfs-upload-form" class="gtfs-upload-form" enctype="multipart/form-data" novalidate>
+        <div class="field">
+          <label for="gnw-gtfs-file">GNW Birkenhead ZIP file</label>
+          <input type="file" id="gnw-gtfs-file" name="gnwGtfsZipFile" accept=".zip" required />
+        </div>
+        <button class="btn primary" type="submit">Upload and process GNW routes</button>
+      </form>
+      <p id="gnw-gtfs-upload-summary" class="map-note"></p>
+      <div id="gnw-gtfs-upload-message" class="message" aria-live="polite"></div>
+    </section>
+
     <section class="admin-card roadworks-upload-card">
       <div class="section-row">
         <h2>Roadworks feed (Street Manager)</h2>
