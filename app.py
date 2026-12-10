@@ -13,6 +13,7 @@ import secrets
 import shutil
 import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
@@ -5165,6 +5166,27 @@ def tracking_stop_details(stop_id: str):
         stop_payload = None
         operator_boards: list[tuple[str, str, list[dict[str, object]]]] = []
         warnings: list[str] = []
+        live_vehicles_by_code: dict[str, list[dict[str, object]]] = {}
+
+        if not fast_mode:
+            def fetch_operator_live(code: str, config: dict[str, object]) -> tuple[str, list[dict[str, object]]]:
+                cache = load_operator_gtfs_cache(code)
+                return code, get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+
+            with ThreadPoolExecutor(max_workers=len(TRACKING_OPERATOR_CONFIGS)) as executor:
+                futures = {
+                    code: executor.submit(fetch_operator_live, code, config)
+                    for code, config in (
+                        (code, get_tracking_operator_config(code))
+                        for code in TRACKING_OPERATOR_CONFIGS
+                    )
+                    if config is not None
+                }
+                for code, future in futures.items():
+                    try:
+                        _, live_vehicles_by_code[code] = future.result()
+                    except (RuntimeError, OSError, ValueError) as error:
+                        warnings.append(f"{TRACKING_OPERATOR_CONFIGS[code]['label']}: {error}")
 
         for code in TRACKING_OPERATOR_CONFIGS:
             config = get_tracking_operator_config(code)
@@ -5194,7 +5216,7 @@ def tracking_stop_details(stop_id: str):
             if stop_payload is None:
                 stop_payload = serialize_tracking_stop(stop)
 
-            live_vehicles = [] if fast_mode else get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
+            live_vehicles = live_vehicles_by_code.get(code, [])
             trip_schedules = cache.get('tripSchedules', {}) if isinstance(cache, dict) else {}
             route_labels = {
                 str(route.get('id') or '').strip(): str(route.get('lineName') or route.get('label') or route.get('id') or '').strip()
