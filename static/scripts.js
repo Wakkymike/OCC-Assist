@@ -979,7 +979,6 @@ function initializeMap() {
               naptan: stop.naptan || stop.stopCode || stop.id,
               stopCode: stop.stopCode || stop.naptan || stop.id,
               name: stop.name,
-              nextArrivals: stop.nextArrivals || [],
             },
           })),
         };
@@ -1210,8 +1209,14 @@ function initializeMap() {
 
     applyZoomStyling();
     map.on('zoom', applyZoomStyling);
-    map.on('click', () => {
+    map.on('click', (event) => {
       if (Date.now() - lastStopClickAt < 100) return;
+      const stopFeature = map.queryRenderedFeatures(event.point, { layers: [stopHitLayerId] })[0];
+      if (stopFeature) {
+        lastStopClickAt = Date.now();
+        selectStop(stopFeature.properties || {});
+        return;
+      }
       selectVehicle(null);
     });
 
