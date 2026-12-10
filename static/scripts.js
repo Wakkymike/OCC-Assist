@@ -176,6 +176,7 @@ function initializeMap() {
   const routeStatus = document.querySelector('#map-route-status');
   const stopToggle = document.querySelector('#bus-stops-toggle');
   const roadworksToggle = document.querySelector('#roadworks-toggle');
+  const operatorToggles = document.querySelector('#operator-toggles');
   const trackingApp = document.querySelector('#tracking-app');
   const sidebarEmpty = document.querySelector('#tracking-sidebar-empty');
   const sidebarPanel = document.querySelector('#tracking-sidebar-panel');
@@ -227,18 +228,6 @@ function initializeMap() {
     }
     syncMapContainerSize();
     map.resize();
-  };
-
-  const initializeOverlays = () => {
-    loadTrackingStops();
-    loadTrackingRoadworks();
-    startVehicleRefresh();
-    loadStaticRoutes();
-    window.requestAnimationFrame(() => {
-      resizeMap();
-      window.requestAnimationFrame(resizeMap);
-    });
-    window.setTimeout(resizeMap, 250);
   };
 
   if (!hasMapboxToken || typeof mapboxgl === 'undefined') {
@@ -334,12 +323,15 @@ function initializeMap() {
     let stopInteractionsBound = false;
     let lastStopClickAt = 0;
     let selectedStopIdentifier = null;
+    let selectedStopOperatorCode = 'BNGN';
     let stopDetailsRefreshIntervalId = null;
     let stopCountdownIntervalId = null;
     const emptyRouteFeatureCollection = { type: 'FeatureCollection', features: [] };
     const emptyStopFeatureCollection = { type: 'FeatureCollection', features: [] };
     let roadworksFeatureCollection = { type: 'FeatureCollection', features: [] };
     let roadworksFeaturesLoaded = false;
+    let trackingOperators = [];
+    const enabledOperatorCodes = new Set(['BNGN']);
     const roadworksSourceId = 'gnw-roadworks-overlay-source';
     const roadworksLayerId = 'gnw-roadworks-overlay';
     const roadworksHitLayerId = 'gnw-roadworks-overlay-hit-area';
@@ -497,12 +489,12 @@ function initializeMap() {
         }
       }
 
-      if (!match || !match.id) {
+      if (!match || !(match.markerId || match.id)) {
         setMessage(mapStatus, 'No matching vehicle found.', 'error');
         return;
       }
 
-      selectVehicle(match.id, { enableFollow: true, center: true });
+      selectVehicle(match.markerId || match.id, { enableFollow: true, center: true });
       setMessage(mapStatus, `Tracking fleet ${match.fleetNumber}.`, 'success');
     };
 
@@ -712,7 +704,7 @@ function initializeMap() {
         state.flag.innerHTML = buildVehicleFlagMarkup(vehicle);
         state.pin.textContent = fleetDisplay;
         state.element.classList.toggle('is-flashing-journey', isFlashingJourney(vehicle));
-        state.element.classList.toggle('is-selected', vehicle.id === selectedVehicleId);
+        state.element.classList.toggle('is-selected', (vehicle.markerId || vehicle.id) === selectedVehicleId);
         state.data = vehicle;
         return;
       }
@@ -733,7 +725,7 @@ function initializeMap() {
       markerElement.append(flag, pin);
       markerElement.addEventListener('click', (event) => {
         event.stopPropagation();
-        selectVehicle(vehicle.id);
+        selectVehicle(state.data.markerId || state.data.id);
       });
 
       state.flag = flag;
@@ -964,10 +956,18 @@ function initializeMap() {
     const loadTrackingStops = async () => {
       if (!window.OCC_ASSIST.trackingStopsUrl) return;
       try {
-        const response = await fetch(window.OCC_ASSIST.trackingStopsUrl, { cache: 'no-store' });
-        const payload = await response.json();
-        if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load stop data.');
-        const stops = payload.stops || [];
+        const operatorCodes = trackingOperators.length
+          ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
+          : ['BNGN'];
+        const responses = await Promise.all(
+          operatorCodes.map(async (operatorCode) => {
+            const response = await fetch(`${window.OCC_ASSIST.trackingStopsUrl}?operator=${encodeURIComponent(operatorCode)}`, { cache: 'no-store' });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load stop data.');
+            return payload.stops || [];
+          }),
+        );
+        const stops = responses.flat();
         stopFeatureCollection = {
           type: 'FeatureCollection',
           features: stops.map((stop) => ({
@@ -979,6 +979,8 @@ function initializeMap() {
               naptan: stop.naptan || stop.stopCode || stop.id,
               stopCode: stop.stopCode || stop.naptan || stop.id,
               name: stop.name,
+              operatorCode: stop.operatorCode || '',
+              operatorLabel: stop.operatorLabel || '',
             },
           })),
         };
@@ -990,6 +992,36 @@ function initializeMap() {
         stopFeaturesLoaded = false;
         applyStopOverlay(emptyStopFeatureCollection, false);
         if (stopToggle) stopToggle.disabled = true;
+      }
+    };
+
+    const loadTrackingOperators = async () => {
+      if (!operatorToggles || !window.OCC_ASSIST.trackingOperatorsUrl) return;
+      try {
+        const response = await fetch(window.OCC_ASSIST.trackingOperatorsUrl, { cache: 'no-store' });
+        const payload = await response.json();
+        if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load operator data.');
+        trackingOperators = Array.isArray(payload.operators) ? payload.operators : [];
+        operatorToggles.innerHTML = trackingOperators.map((operator) => `
+          <label class="toggle-switch" for="operator-${escapeHtml(operator.code)}">
+            <input type="checkbox" id="operator-${escapeHtml(operator.code)}" data-operator="${escapeHtml(operator.code)}" ${operator.defaultEnabled ? 'checked' : ''} />
+            <span class="toggle-visual" aria-hidden="true"></span>
+            <span>${escapeHtml(operator.label)}</span>
+          </label>
+        `).join('');
+        operatorToggles.querySelectorAll('input[data-operator]').forEach((input) => {
+          const operatorCode = input.dataset.operator;
+          if (input.checked) enabledOperatorCodes.add(operatorCode);
+          input.addEventListener('change', () => {
+            if (input.checked) enabledOperatorCodes.add(operatorCode);
+            else enabledOperatorCodes.delete(operatorCode);
+            loadTrackingStops();
+            loadStaticRoutes();
+            refreshVehicles();
+          });
+        });
+      } catch (error) {
+        operatorToggles.innerHTML = '<span class="map-note">Operator controls unavailable.</span>';
       }
     };
 
@@ -1047,8 +1079,11 @@ function initializeMap() {
         naptan: stopProperties.naptan || stopProperties.stopCode || stopProperties.id || '',
         stopCode: stopProperties.stopCode || stopProperties.naptan || stopProperties.id || '',
         nextArrivals: Array.isArray(stopProperties.nextArrivals) ? stopProperties.nextArrivals : [],
+        operatorCode: stopProperties.operatorCode || 'BNGN',
+        operatorLabel: stopProperties.operatorLabel || '',
       };
       selectedStopIdentifier = normalizedStop.stopId;
+      selectedStopOperatorCode = normalizedStop.operatorCode;
       setSidebarStop(normalizedStop);
       refreshSelectedStopDetails();
       if (stopDetailsRefreshIntervalId === null) {
@@ -1059,7 +1094,8 @@ function initializeMap() {
     const refreshSelectedStopDetails = () => {
       const stopId = String(selectedStopIdentifier || '').trim();
       if (!stopId || !window.OCC_ASSIST.trackingStopsUrl) return;
-      fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}`, { cache: 'no-store' })
+      const operatorCode = selectedStopOperatorCode || 'BNGN';
+      fetch(`${window.OCC_ASSIST.trackingStopsUrl}/${encodeURIComponent(stopId)}?operator=${encodeURIComponent(operatorCode)}`, { cache: 'no-store' })
         .then((response) => response.json())
         .then((payload) => {
           if (payload?.ok && payload.stop) setSidebarStop(payload.stop);
@@ -1071,18 +1107,19 @@ function initializeMap() {
       const activeIds = new Set();
       let visibleVehicleCount = 0;
       vehicles.forEach((vehicle) => {
-        activeIds.add(vehicle.id);
-        vehicleDataById.set(vehicle.id, vehicle);
+        const markerId = vehicle.markerId || vehicle.id;
+        activeIds.add(markerId);
+        vehicleDataById.set(markerId, vehicle);
         const lngLat = [vehicle.longitude, vehicle.latitude];
-        if (vehicleStates.has(vehicle.id)) {
-          const vehicleState = vehicleStates.get(vehicle.id);
+        if (vehicleStates.has(markerId)) {
+          const vehicleState = vehicleStates.get(markerId);
           ensureVehicleMarker(vehicleState, lngLat, vehicle);
           visibleVehicleCount += 1;
           return;
         }
         const vehicleState = { marker: null, flag: null, pin: null, element: null, data: vehicle };
         ensureVehicleMarker(vehicleState, lngLat, vehicle);
-        vehicleStates.set(vehicle.id, vehicleState);
+        vehicleStates.set(markerId, vehicleState);
         visibleVehicleCount += 1;
       });
       vehicleStates.forEach((vehicleState, vehicleId) => {
@@ -1118,13 +1155,24 @@ function initializeMap() {
     const refreshVehicles = async () => {
       if (!window.OCC_ASSIST.trackingVehiclesUrl) return;
       try {
-        const response = await fetch(window.OCC_ASSIST.trackingVehiclesUrl, { cache: 'no-store' });
-        const payload = await response.json();
-        if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load vehicle positions.');
-        const observedAtMs = Date.parse(payload.sourceTimestamp || payload.refreshedAt) || Date.now();
-        const activeVehicles = payload.vehicles || [];
+        const operatorCodes = trackingOperators.length
+          ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
+          : ['BNGN'];
+        const payloads = await Promise.all(
+          operatorCodes.map(async (operatorCode) => {
+            const response = await fetch(`${window.OCC_ASSIST.trackingVehiclesUrl}?operator=${encodeURIComponent(operatorCode)}`, { cache: 'no-store' });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load vehicle positions.');
+            return payload;
+          }),
+        );
+        const activeVehicles = payloads.flatMap((payload) => payload.vehicles || []);
+        const observedAtMs = payloads.reduce((latest, payload) => {
+          const observed = Date.parse(payload.sourceTimestamp || payload.refreshedAt) || 0;
+          return Math.max(latest, observed);
+        }, Date.now());
         const visibleVehicleCount = renderVehicles(activeVehicles, observedAtMs);
-        const updated = formatFeedTime(payload.sourceTimestamp || payload.refreshedAt);
+        const updated = formatFeedTime(payloads.map((payload) => payload.sourceTimestamp || payload.refreshedAt).filter(Boolean).sort().at(-1));
         setMessage(mapStatus, `${visibleVehicleCount} live vehicle${visibleVehicleCount === 1 ? '' : 's'} updated ${updated}.`, 'success');
       } catch (error) {
         setMessage(mapStatus, error.message || 'Unable to load vehicle positions.', 'error');
@@ -1140,44 +1188,60 @@ function initializeMap() {
         const selectedRouteValue = String(routeSelect?.value || '').trim();
         const selectedDirectionValue = directionSelect?.value || 'all';
         const routeForFetch = selectedRouteValue || 'all';
-        const query = new URLSearchParams({ route: routeForFetch, direction: selectedDirectionValue });
-        const response = await fetch(`${window.OCC_ASSIST.trackingStaticRoutesUrl}?${query.toString()}`, { cache: 'no-store' });
-        const payload = await response.json();
-        if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load static route data.');
-
-        const routes = payload.routes || [];
+        const operatorCodes = trackingOperators.length
+          ? trackingOperators.filter((operator) => enabledOperatorCodes.has(operator.code)).map((operator) => operator.code)
+          : ['BNGN'];
+        const payloads = await Promise.all(
+          operatorCodes.map(async (operatorCode) => {
+            const query = new URLSearchParams({ route: routeForFetch, direction: selectedDirectionValue, operator: operatorCode });
+            const response = await fetch(`${window.OCC_ASSIST.trackingStaticRoutesUrl}?${query.toString()}`, { cache: 'no-store' });
+            const payload = await response.json();
+            if (!response.ok || !payload.ok) throw new Error(payload.message || 'Unable to load static route data.');
+            return payload;
+          }),
+        );
+        const routes = payloads.flatMap((payload) => (payload.routes || []).map((route) => ({
+          ...route,
+          label: `${payload.operatorLabel || payload.operatorCode || ''} ${route.label || route.lineName || route.id || ''}`.trim(),
+        })));
         updateRouteOptions(routes, selectedRouteValue);
-        if (directionSelect) directionSelect.value = payload.selectedDirection || selectedDirectionValue;
+        if (directionSelect) directionSelect.value = payloads[0]?.selectedDirection || selectedDirectionValue;
 
         const overlayRequested = Boolean(routeToggle?.checked);
         const hasRouteSelection = Boolean(routeSelect?.value);
-        const overlayVisible = overlayRequested && payload.configured && hasRouteSelection;
-        const overlayData = hasRouteSelection ? (payload.featureCollection || emptyRouteFeatureCollection) : emptyRouteFeatureCollection;
+        const configured = payloads.some((payload) => payload.configured);
+        const overlayVisible = overlayRequested && configured && hasRouteSelection;
+        const overlayData = hasRouteSelection
+          ? {
+              type: 'FeatureCollection',
+              features: payloads.flatMap((payload) => payload.featureCollection?.features || []),
+            }
+          : emptyRouteFeatureCollection;
 
         applyRouteOverlay(overlayData, overlayVisible);
-        setRouteControlsEnabled(overlayRequested && payload.configured);
+        setRouteControlsEnabled(overlayRequested && configured);
         if (directionSelect) {
-          directionSelect.disabled = !(overlayRequested && payload.configured && hasRouteSelection);
+          directionSelect.disabled = !(overlayRequested && configured && hasRouteSelection);
         }
 
-        if (!payload.configured) {
-          setRouteStatus(payload.message || 'No GTFS ZIP has been uploaded yet.');
+        if (!configured) {
+          setRouteStatus('No timetable data is available for the enabled operators.');
           return;
         }
 
         if (!overlayRequested) {
-          setRouteStatus(`${payload.routeCount} route${payload.routeCount === 1 ? '' : 's'} loaded. Enable overlay to display paths.`);
+          setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Enable overlay to display paths.`);
           return;
         }
 
         if (!hasRouteSelection) {
-          setRouteStatus(`${payload.routeCount} route${payload.routeCount === 1 ? '' : 's'} loaded. Select a service to display its path.`);
+          setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Select a service to display its path.`);
           return;
         }
 
         const selected = routeSelect?.value || '';
         const directionLabel = selectedDirectionValue === 'inbound' ? 'Showing inbound trips only.' : selectedDirectionValue === 'outbound' ? 'Showing outbound trips only.' : 'Showing inbound and outbound trips.';
-        setRouteStatus(`${payload.routeCount} route${payload.routeCount === 1 ? '' : 's'} loaded. Showing route ${selected}. ${directionLabel}`);
+        setRouteStatus(`${routes.length} route${routes.length === 1 ? '' : 's'} loaded. Showing route ${selected}. ${directionLabel}`);
       } catch (error) {
         applyRouteOverlay(emptyRouteFeatureCollection, false);
         setRouteControlsEnabled(false);
@@ -1191,6 +1255,19 @@ function initializeMap() {
       setMessage(mapStatus, 'Loading vehicle positions...', 'success');
       refreshVehicles();
       refreshIntervalId = window.setInterval(refreshVehicles, 7000);
+    };
+
+    const initializeOverlays = async () => {
+      await loadTrackingOperators();
+      loadTrackingStops();
+      loadTrackingRoadworks();
+      startVehicleRefresh();
+      loadStaticRoutes();
+      window.requestAnimationFrame(() => {
+        resizeMap();
+        window.requestAnimationFrame(resizeMap);
+      });
+      window.setTimeout(resizeMap, 250);
     };
 
     if (map.loaded()) {

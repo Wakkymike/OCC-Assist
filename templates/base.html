@@ -20,6 +20,7 @@
         permissionsBaseUrl: '/api/users',
         trackingVehiclesUrl: {{ url_for('tracking_vehicles') | tojson }},
         trackingStopsUrl: {{ tracking_stops_url | tojson }},
+        trackingOperatorsUrl: {{ url_for('tracking_operators') | tojson }},
         trackingStaticRoutesUrl: {{ url_for('tracking_static_routes') | tojson }},
         serviceOverviewUrl: {{ service_overview_url | tojson }},
         drivingSnapshotsUrl: {{ url_for('list_driving_snapshots') | tojson }},

@@ -94,14 +94,18 @@ TRANSXCHANGE_MAX_TRIPS = int(os.environ.get('OCC_ASSIST_TRANSXCHANGE_MAX_TRIPS',
 BODS_VEHICLE_CACHE_SECONDS = int(os.environ.get('OCC_ASSIST_BODS_VEHICLE_CACHE_SECONDS', '5'))
 BODS_FEED_ID_CHECK_RANGE = int(os.environ.get('OCC_ASSIST_BODS_FEED_ID_CHECK_RANGE', '20'))
 DEPARTURE_BOARD_REFRESH_SECONDS = int(os.environ.get('OCC_ASSIST_DEPARTURE_BOARD_REFRESH_SECONDS', '30'))
+TRACKING_OPERATOR_CONFIGS = {
+    'BNGN': {'label': 'Bee Network', 'feedId': '25664', 'timetableNoc': 'BNGN'},
+    'BNDB': {'label': 'Diamond Bus', 'feedId': '25671', 'timetableNoc': 'BNDB'},
+    'BNFM': {'label': 'First Bus', 'feedId': '25670', 'timetableNoc': 'BNFM'},
+    'BNSM': {'label': 'Stagecoach', 'feedId': '25669', 'timetableNoc': 'BNSM'},
+    'BNML': {'label': 'Metroline', 'feedId': '25668', 'timetableNoc': 'BNML'},
+    'BNVB': {'label': 'Vision Bus', 'feedId': '25667', 'timetableNoc': 'BNVB'},
+    'GNW': {'label': 'GNW Birkenhead', 'feedId': '26695', 'timetableNoc': 'GNW'},
+}
 _last_data_health_run_monotonic = 0.0
 _bods_vehicle_cache_lock = threading.Lock()
-_bods_vehicle_cache: dict[str, object] = {
-    'loadedAtMonotonic': 0.0,
-    'vehicles': [],
-    'sourceTimestamp': '',
-    'hasData': False,
-}
+_bods_vehicle_caches: dict[str, dict[str, object]] = {}
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = os.environ.get('OCC_ASSIST_SECRET_KEY', 'change-me-before-production')
@@ -855,9 +859,11 @@ def get_bods_feed_url(feed_id: str | None = None) -> str | None:
     return f'https://data.bus-data.dft.gov.uk/api/v1/datafeed/{feed_id}/?{query}'
 
 
-def get_latest_bods_timetable_dataset_download_url() -> tuple[str | None, dict[str, object] | None]:
+def get_latest_bods_timetable_dataset_download_url(
+    noc: str | None = None,
+) -> tuple[str | None, dict[str, object] | None]:
     api_key = app.config['BODS_API_KEY']
-    noc = BODS_TIMETABLE_NOC
+    noc = str(noc or BODS_TIMETABLE_NOC).strip().upper()
     if not api_key or not noc:
         return None, None
 
@@ -890,10 +896,11 @@ def get_latest_bods_timetable_dataset_download_url() -> tuple[str | None, dict[s
 
 
 def is_bods_timetable_dataset_for_noc(dataset: dict[str, object], noc: str) -> bool:
-    if str(noc or '').strip().upper() != 'BNGN':
+    normalized_noc = str(noc or '').strip().upper()
+    if normalized_noc not in {'BNGN', 'BNDB', 'BNFM', 'BNSM', 'BNML', 'BNVB'}:
         return True
     description = str(dataset.get('description') or '').strip().lower()
-    return description == 'bee network bngn'
+    return description == f'bee network {normalized_noc.lower()}'
 
 
 def parse_bods_timestamp(value: str) -> datetime | None:
@@ -1510,34 +1517,49 @@ def discover_bngn_feed_id(current_feed_id: int, scan_range: int | None = None) -
     return current_feed_id
 
 
-def fetch_bods_vehicles_cached(force: bool = False) -> tuple[list[dict[str, object]], str]:
+def fetch_bods_vehicles_cached(
+    force: bool = False,
+    feed_id: str | None = None,
+) -> tuple[list[dict[str, object]], str]:
     cache_ttl = max(1, int(BODS_VEHICLE_CACHE_SECONDS))
     now_monotonic = time.monotonic()
+    selected_feed_id = str(feed_id or app.config['BODS_FEED_ID']).strip()
 
     with _bods_vehicle_cache_lock:
-        loaded_at = float(_bods_vehicle_cache.get('loadedAtMonotonic') or 0.0)
+        cache = _bods_vehicle_caches.setdefault(
+            selected_feed_id,
+            {
+                'loadedAtMonotonic': 0.0,
+                'vehicles': [],
+                'sourceTimestamp': '',
+                'hasData': False,
+            },
+        )
+        loaded_at = float(cache.get('loadedAtMonotonic') or 0.0)
         if not force and loaded_at > 0 and (now_monotonic - loaded_at) < cache_ttl:
-            return list(_bods_vehicle_cache.get('vehicles') or []), str(_bods_vehicle_cache.get('sourceTimestamp') or '')
+            return list(cache.get('vehicles') or []), str(cache.get('sourceTimestamp') or '')
 
     try:
-        vehicles, source_timestamp = fetch_bods_vehicles()
+        vehicles, source_timestamp = fetch_bods_vehicles(selected_feed_id)
     except Exception:
         with _bods_vehicle_cache_lock:
-            loaded_at = float(_bods_vehicle_cache.get('loadedAtMonotonic') or 0.0)
+            cache = _bods_vehicle_caches[selected_feed_id]
+            loaded_at = float(cache.get('loadedAtMonotonic') or 0.0)
             if loaded_at > 0 and (now_monotonic - loaded_at) < max(cache_ttl * 3, 20):
-                return list(_bods_vehicle_cache.get('vehicles') or []), str(_bods_vehicle_cache.get('sourceTimestamp') or '')
+                return list(cache.get('vehicles') or []), str(cache.get('sourceTimestamp') or '')
             # Prevent repeated slow failures by briefly caching an empty result.
-            _bods_vehicle_cache['loadedAtMonotonic'] = now_monotonic
-            _bods_vehicle_cache['vehicles'] = []
-            _bods_vehicle_cache['sourceTimestamp'] = ''
-            _bods_vehicle_cache['hasData'] = False
+            cache['loadedAtMonotonic'] = now_monotonic
+            cache['vehicles'] = []
+            cache['sourceTimestamp'] = ''
+            cache['hasData'] = False
             return [], ''
 
     with _bods_vehicle_cache_lock:
-        _bods_vehicle_cache['loadedAtMonotonic'] = now_monotonic
-        _bods_vehicle_cache['vehicles'] = vehicles
-        _bods_vehicle_cache['sourceTimestamp'] = source_timestamp
-        _bods_vehicle_cache['hasData'] = True
+        cache = _bods_vehicle_caches[selected_feed_id]
+        cache['loadedAtMonotonic'] = now_monotonic
+        cache['vehicles'] = vehicles
+        cache['sourceTimestamp'] = source_timestamp
+        cache['hasData'] = True
 
     return list(vehicles), str(source_timestamp)
 
@@ -4088,32 +4110,33 @@ def parse_gtfs_routes_from_directory(extracted_dir: Path, allowed_route_prefixes
 
 
 _gtfs_cache_lock = threading.Lock()
-_gtfs_cache_memo: dict[str, object] = {'signature': None, 'data': None}
+_gtfs_cache_memo: dict[str, dict[str, object]] = {}
 
 
-def read_gtfs_cache_file() -> dict[str, object] | None:
+def read_gtfs_cache_file(cache_path: Path = GTFS_CACHE_PATH) -> dict[str, object] | None:
     """Parsing the multi-megabyte cache per request is far too slow, so memoise on file identity."""
     try:
-        stat_result = GTFS_CACHE_PATH.stat()
+        stat_result = cache_path.stat()
     except OSError:
         return None
     signature = (stat_result.st_mtime_ns, stat_result.st_size)
+    memo_key = str(cache_path)
 
     with _gtfs_cache_lock:
-        if _gtfs_cache_memo['signature'] == signature:
-            cached = _gtfs_cache_memo['data']
+        memo = _gtfs_cache_memo.get(memo_key)
+        if memo and memo.get('signature') == signature:
+            cached = memo.get('data')
             return cached if isinstance(cached, dict) else None
 
     try:
-        data = json.loads(GTFS_CACHE_PATH.read_text(encoding='utf-8'))
+        data = json.loads(cache_path.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
 
     with _gtfs_cache_lock:
-        _gtfs_cache_memo['signature'] = signature
-        _gtfs_cache_memo['data'] = data
+        _gtfs_cache_memo[memo_key] = {'signature': signature, 'data': data}
     return data
 
 
@@ -4141,9 +4164,16 @@ def load_gtfs_cache(allow_rebuild: bool = False) -> dict[str, object] | None:
     return data
 
 
-def save_gtfs_data(zip_bytes: bytes, parsed: dict[str, object], original_filename: str) -> dict[str, object]:
+def save_gtfs_data(
+    zip_bytes: bytes,
+    parsed: dict[str, object],
+    original_filename: str,
+    cache_path: Path = GTFS_CACHE_PATH,
+    upload_path: Path | None = GTFS_UPLOAD_PATH,
+) -> dict[str, object]:
     GTFS_DIR.mkdir(parents=True, exist_ok=True)
-    GTFS_UPLOAD_PATH.write_bytes(zip_bytes)
+    if upload_path is not None:
+        upload_path.write_bytes(zip_bytes)
 
     payload = {
         'uploadedAt': datetime.now(timezone.utc).isoformat(),
@@ -4158,8 +4188,67 @@ def save_gtfs_data(zip_bytes: bytes, parsed: dict[str, object], original_filenam
         'xmlSourceFileCount': int(parsed.get('xmlSourceFileCount', 0) or 0),
         'sourceRouteRowCount': int(parsed.get('sourceRouteRowCount', 0) or 0),
     }
-    GTFS_CACHE_PATH.write_text(json.dumps(payload), encoding='utf-8')
+    cache_path.write_text(json.dumps(payload), encoding='utf-8')
     return payload
+
+
+_operator_gtfs_cache_lock = threading.Lock()
+
+
+def get_tracking_operator_config(operator_code: str) -> dict[str, object] | None:
+    normalized = str(operator_code or '').strip().upper()
+    config = TRACKING_OPERATOR_CONFIGS.get(normalized)
+    if not isinstance(config, dict):
+        return None
+    resolved = dict(config)
+    if normalized == 'BNGN':
+        resolved['feedId'] = str(app.config['BODS_FEED_ID'])
+    return resolved
+
+
+def get_operator_gtfs_cache_path(operator_code: str) -> Path:
+    normalized = str(operator_code or '').strip().upper()
+    return GTFS_DIR / f'{normalized.lower()}-routes-cache.json'
+
+
+def refresh_operator_gtfs_cache(operator_code: str) -> dict[str, object]:
+    config = get_tracking_operator_config(operator_code)
+    if config is None:
+        raise ValueError('Unknown tracking operator.')
+
+    timetable_noc = str(config['timetableNoc']).strip().upper()
+    download_url, dataset_meta = get_latest_bods_timetable_dataset_download_url(timetable_noc)
+    if not download_url:
+        raise RuntimeError(f'No published BODS timetable ZIP found for NOC {timetable_noc}.')
+
+    try:
+        with urlopen(download_url, timeout=GTFS_AUTO_DOWNLOAD_TIMEOUT_SECONDS) as response:
+            zip_bytes = response.read()
+        extracted_dir = unzip_gtfs_archive(zip_bytes)
+        parsed = parse_gtfs_routes_from_directory(extracted_dir)
+    except (OSError, ValueError, HTTPError, URLError) as error:
+        raise RuntimeError(f'Unable to prepare the {timetable_noc} timetable cache: {error}') from error
+
+    source_name = f"bods-dataset-{dataset_meta.get('id')}.zip" if dataset_meta and dataset_meta.get('id') else 'bods-timetable.zip'
+    cache_path = get_operator_gtfs_cache_path(operator_code)
+    return save_gtfs_data(zip_bytes, parsed, source_name, cache_path=cache_path, upload_path=None)
+
+
+def load_operator_gtfs_cache(operator_code: str) -> dict[str, object] | None:
+    normalized = str(operator_code or '').strip().upper()
+    if normalized == 'BNGN':
+        return load_gtfs_cache(allow_rebuild=False)
+
+    cache_path = get_operator_gtfs_cache_path(normalized)
+    cache = read_gtfs_cache_file(cache_path)
+    if cache is not None and int(cache.get('routeCount', 0)) > 0:
+        return cache
+
+    with _operator_gtfs_cache_lock:
+        cache = read_gtfs_cache_file(cache_path)
+        if cache is not None and int(cache.get('routeCount', 0)) > 0:
+            return cache
+        return refresh_operator_gtfs_cache(normalized)
 
 
 def load_data_health_status() -> dict[str, object]:
@@ -4650,7 +4739,14 @@ def roadworks_by_route():
 @app.get('/api/tracking/static-routes')
 @login_required('tracking')
 def tracking_static_routes():
-    cache = load_gtfs_cache(allow_rebuild=False)
+    operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    config = get_tracking_operator_config(operator_code)
+    if config is None:
+        return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404
+    try:
+        cache = load_operator_gtfs_cache(operator_code)
+    except RuntimeError as error:
+        return jsonify({'ok': False, 'message': str(error)}), 503
     selected_route = str(request.args.get('route', 'all') or 'all').strip()
     selected_direction = str(request.args.get('direction', 'all') or 'all').strip().lower()
     if selected_direction not in {'all', 'inbound', 'outbound'}:
@@ -4666,6 +4762,8 @@ def tracking_static_routes():
                 'selectedDirection': 'all',
                 'routes': [],
                 'featureCollection': {'type': 'FeatureCollection', 'features': []},
+                'operatorCode': operator_code,
+                'operatorLabel': str(config['label']),
             }
         )
 
@@ -4685,6 +4783,8 @@ def tracking_static_routes():
             'featureCollection': filter_route_features(cache, selected_route, selected_direction),
             'uploadedAt': cache.get('uploadedAt', ''),
             'originalFilename': cache.get('originalFilename', ''),
+            'operatorCode': operator_code,
+            'operatorLabel': str(config['label']),
         }
     )
 
@@ -4692,10 +4792,19 @@ def tracking_static_routes():
 @app.get('/api/tracking/vehicles')
 @login_required_any(('tracking', 'service_overview'))
 def tracking_vehicles():
-    cache = ensure_gtfs_cache_stops(load_gtfs_cache(allow_rebuild=False))
+    operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    config = get_tracking_operator_config(operator_code)
+    if config is None:
+        return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404
+    try:
+        cache = load_operator_gtfs_cache(operator_code)
+    except RuntimeError as error:
+        return jsonify({'ok': False, 'message': str(error)}), 503
+    if operator_code == 'BNGN':
+        cache = ensure_gtfs_cache_stops(cache)
 
     try:
-        vehicles, source_timestamp = fetch_bods_vehicles_cached()
+        vehicles, source_timestamp = fetch_bods_vehicles_cached(feed_id=str(config['feedId']))
     except Exception:
         vehicles = []
         source_timestamp = ''
@@ -4709,10 +4818,16 @@ def tracking_vehicles():
                 'sourceTimestamp': source_timestamp or None,
                 'refreshedAt': datetime.now(timezone.utc).isoformat(),
                 'configured': bool(cache and cache.get('stops')),
+                'operatorCode': operator_code,
+                'operatorLabel': str(config['label']),
             }
         )
 
     enriched_vehicles = enrich_tracking_vehicles(vehicles, cache)
+    for vehicle in enriched_vehicles:
+        vehicle['operatorCode'] = operator_code
+        vehicle['operatorLabel'] = str(config['label'])
+        vehicle['markerId'] = f"{operator_code}:{vehicle.get('id') or ''}"
 
     return jsonify(
         {
@@ -4720,6 +4835,29 @@ def tracking_vehicles():
             'vehicles': enriched_vehicles,
             'sourceTimestamp': source_timestamp,
             'refreshedAt': datetime.now(timezone.utc).isoformat(),
+            'operatorCode': operator_code,
+            'operatorLabel': str(config['label']),
+        }
+    )
+
+
+@app.get('/api/tracking/operators')
+@login_required('tracking')
+def tracking_operators():
+    return jsonify(
+        {
+            'ok': True,
+            'operators': [
+                {
+                    'code': code,
+                    'label': str(config['label']),
+                    'feedId': str(config['feedId']),
+                    'defaultEnabled': code == 'BNGN',
+                }
+                for code in TRACKING_OPERATOR_CONFIGS
+                for config in [get_tracking_operator_config(code)]
+                if config is not None
+            ],
         }
     )
 
@@ -4727,7 +4865,16 @@ def tracking_vehicles():
 @app.get('/api/tracking/stops')
 @login_required('tracking')
 def tracking_stops():
-    cache = ensure_gtfs_cache_stops(load_gtfs_cache(allow_rebuild=False))
+    operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    config = get_tracking_operator_config(operator_code)
+    if config is None:
+        return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404
+    try:
+        cache = load_operator_gtfs_cache(operator_code)
+    except RuntimeError as error:
+        return jsonify({'ok': False, 'message': str(error)}), 503
+    if operator_code == 'BNGN':
+        cache = ensure_gtfs_cache_stops(cache)
     if cache is None or not cache.get('stops'):
         return jsonify(
             {
@@ -4738,51 +4885,74 @@ def tracking_stops():
             }
         )
 
-    stops = [
-        serialize_tracking_stop(stop)
-        for stop in cache.get('stops', [])
-        if isinstance(stop, dict)
-    ]
+    stops = []
+    for stop in cache.get('stops', []):
+        if not isinstance(stop, dict):
+            continue
+        serialized_stop = serialize_tracking_stop(stop)
+        serialized_stop['operatorCode'] = operator_code
+        serialized_stop['operatorLabel'] = str(config['label'])
+        stops.append(serialized_stop)
     return jsonify(
         {
             'ok': True,
             'configured': True,
             'stops': stops,
             'stopCount': len(stops),
+            'operatorCode': operator_code,
+            'operatorLabel': str(config['label']),
         }
     )
 
 
 _departure_board_vehicles_lock = threading.Lock()
-_departure_board_vehicles: dict[str, object] = {'loadedAtMonotonic': 0.0, 'vehicles': []}
+_departure_board_vehicles: dict[str, dict[str, object]] = {}
 
 
-def get_departure_board_vehicles(cache: dict[str, object] | None) -> list[dict[str, object]]:
+def get_departure_board_vehicles(
+    cache: dict[str, object] | None,
+    feed_id: str | None = None,
+) -> list[dict[str, object]]:
     """Enriching every vehicle is costly, so refresh the board's view on a fixed interval."""
     ttl = max(5, int(DEPARTURE_BOARD_REFRESH_SECONDS))
     now_monotonic = time.monotonic()
+    selected_feed_id = str(feed_id or app.config['BODS_FEED_ID']).strip()
 
     with _departure_board_vehicles_lock:
-        loaded_at = float(_departure_board_vehicles.get('loadedAtMonotonic') or 0.0)
+        feed_cache = _departure_board_vehicles.setdefault(
+            selected_feed_id,
+            {'loadedAtMonotonic': 0.0, 'vehicles': []},
+        )
+        loaded_at = float(feed_cache.get('loadedAtMonotonic') or 0.0)
         if loaded_at > 0 and (now_monotonic - loaded_at) < ttl:
-            return list(_departure_board_vehicles.get('vehicles') or [])
+            return list(feed_cache.get('vehicles') or [])
 
     try:
-        raw_vehicles, _ = fetch_bods_vehicles_cached()
+        raw_vehicles, _ = fetch_bods_vehicles_cached(feed_id=selected_feed_id)
     except Exception:
         raw_vehicles = []
     enriched = enrich_tracking_vehicles(raw_vehicles, cache) if raw_vehicles else []
 
     with _departure_board_vehicles_lock:
-        _departure_board_vehicles['loadedAtMonotonic'] = now_monotonic
-        _departure_board_vehicles['vehicles'] = enriched
+        feed_cache = _departure_board_vehicles[selected_feed_id]
+        feed_cache['loadedAtMonotonic'] = now_monotonic
+        feed_cache['vehicles'] = enriched
     return list(enriched)
 
 
 @app.get('/api/tracking/stops/<stop_id>')
 @login_required('tracking')
 def tracking_stop_details(stop_id: str):
-    cache = ensure_gtfs_cache_stops(load_gtfs_cache(allow_rebuild=False))
+    operator_code = str(request.args.get('operator', 'BNGN') or 'BNGN').strip().upper()
+    config = get_tracking_operator_config(operator_code)
+    if config is None:
+        return jsonify({'ok': False, 'message': 'Unknown tracking operator.'}), 404
+    try:
+        cache = load_operator_gtfs_cache(operator_code)
+    except RuntimeError as error:
+        return jsonify({'ok': False, 'message': str(error)}), 503
+    if operator_code == 'BNGN':
+        cache = ensure_gtfs_cache_stops(cache)
     if cache is None:
         return jsonify({'ok': False, 'message': 'No GTFS stops are available yet.'}), 404
 
@@ -4797,7 +4967,7 @@ def tracking_stop_details(stop_id: str):
     if stop is None:
         return jsonify({'ok': False, 'message': 'Stop not found.'}), 404
 
-    live_vehicles = get_departure_board_vehicles(cache)
+    live_vehicles = get_departure_board_vehicles(cache, feed_id=str(config['feedId']))
     trip_schedules = cache.get('tripSchedules', {}) if isinstance(cache, dict) else {}
     now = datetime.now(timezone.utc)
     route_labels = {

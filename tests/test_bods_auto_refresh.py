@@ -50,3 +50,18 @@ def test_bngn_timetable_selection_requires_bngn_specific_dataset():
         {'description': 'Bee Network BNML'},
         'BNGN',
     )
+
+
+def test_tracking_operator_configs_include_requested_feeds():
+    assert app_module.get_tracking_operator_config('BNDB')['feedId'] == '25671'
+    assert app_module.get_tracking_operator_config('BNFM')['feedId'] == '25670'
+    assert app_module.get_tracking_operator_config('BNSM')['feedId'] == '25669'
+    assert app_module.get_tracking_operator_config('BNML')['feedId'] == '25668'
+    assert app_module.get_tracking_operator_config('BNVB')['feedId'] == '25667'
+    assert app_module.get_tracking_operator_config('GNW')['feedId'] == '26695'
+
+
+def test_bngn_feed_config_uses_live_environment_feed_id(monkeypatch):
+    monkeypatch.setitem(app_module.app.config, 'BODS_FEED_ID', '25665')
+
+    assert app_module.get_tracking_operator_config('BNGN')['feedId'] == '25665'
